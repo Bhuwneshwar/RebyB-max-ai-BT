@@ -1,5 +1,6 @@
 package com.rebyb.vokey
 
+import com.rebyb.vokey.conversation.CallVoiceDecision
 import com.rebyb.vokey.conversation.VoiceCommandClassifier
 import com.rebyb.vokey.conversation.VoiceControlAction
 import org.junit.Assert.assertEquals
@@ -52,6 +53,30 @@ class VoiceCommandClassifierTest {
         assertEquals(
             VoiceControlAction.NONE,
             VoiceCommandClassifier.classifyControlAction("   ")
+        )
+    }
+
+    @Test
+    fun incomingCallDecisionClassifiesAnswerRejectAndFollowUpAiQueries() {
+        assertEquals(
+            CallVoiceDecision.ANSWER,
+            VoiceCommandClassifier.classifyCallDecision("Uthao")
+        )
+        assertEquals(
+            CallVoiceDecision.ANSWER,
+            VoiceCommandClassifier.classifyCallDecision("हाँ कॉल उठा लो")
+        )
+        assertEquals(
+            CallVoiceDecision.REJECT,
+            VoiceCommandClassifier.classifyCallDecision("Mat uthao")
+        )
+        assertEquals(
+            CallVoiceDecision.REJECT,
+            VoiceCommandClassifier.classifyCallDecision("काट दो")
+        )
+        assertEquals(
+            CallVoiceDecision.AI_QUERY,
+            VoiceCommandClassifier.classifyCallDecision("Aaj ka weather batao")
         )
     }
 }

@@ -71,7 +71,8 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | --- | --- |
 | `RebyBVokeyApp.kt` | Application singleton container for managers and Bluetooth monitoring. |
 | `MainActivity.kt` | Compose UI host, permission launchers, service binding, AI connection test trigger. |
-| `service/VoiceAssistantService.kt` | Foreground `microphone` service, notification + Stop action, `PARTIAL_WAKE_LOCK`, full voice/AI/TTS/standby state machine. |
+| `service/VoiceAssistantService.kt` | Foreground `microphone` service, notification + Stop action, `PARTIAL_WAKE_LOCK`, full voice/AI/TTS/standby state machine, and Bluetooth incoming-call voice announcement/decision loop. |
+| `service/VokeyCallScreeningService.kt` | `CallScreeningService` (`ROLE_CALL_SCREENING`): checks if a Bluetooth headset is connected, silences ringtone (`setSilenceCall`), resolves caller name, and triggers `VoiceAssistantService` announcement. |
 | `wakeword/WakeWordModelManager.kt` | Downloads (`vosk-model-small-en-in-0.4.zip`, ~36 MB) or imports ZIP into `filesDir/models/wakeword` with Zip-Slip protection & validation (`am/final.mdl`, `conf/mfcc.conf`). |
 | `wakeword/WakeWordDetector.kt` | `AudioRecord` + Vosk grammar keyword spotter, RMS metering, sensitivity mapping, deadlock-free stop & mic release. |
 | `speech/SpeechRecognizerManager.kt` | Main-Looper `SpeechRecognizer` wrapper (standard + Android 12+ `createOnDeviceSpeechRecognizer`), live partial transcripts, RMS level, Hinglish error mapping. |
@@ -123,5 +124,5 @@ Declared in `app/src/main/AndroidManifest.xml`:
 ---
 
 ## 7. Current Status & Planned Next Work
-- **Completed**: All 10 initial build phases + AI Config Functions (Custom System Prompt, Temperature, Context Turns, Persistent AI Long-Term Memory, Function-Calling Tools including `search_contact` & `call_phone_number` with mic handoff, immediate silent `IMPORTANCE_DEFAULT` Foreground Notification, and user-configurable MCP-style Intent Tool Groups for MacroDroid/Tasker).
+- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Foreground Notification + MCP-Style Intent Tool Groups + Bluetooth Incoming Call Announcer (`VokeyCallScreeningService` + `ACTION_CALL_DECISION` MacroDroid/TelecomManager decision handling).
 - **Pending / Discussed Next Feature** *(not yet implemented)*: Tasker/MacroDroid event plugin & Android broadcast intent triggers upon wake-word/command events.

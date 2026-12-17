@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
@@ -236,6 +237,88 @@ class ContactsHelper(context: Context) {
             appContext,
             Manifest.permission.CALL_PHONE
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasAnswerPhoneCallsPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ANSWER_PHONE_CALLS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun hasReadPhoneStatePermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.READ_PHONE_STATE
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /**
+     * Looks up a single incoming phone number via PhoneLookup (zero full-contact dump).
+     */
+    fun lookupContactNameByNumber(rawNumber: String): String? {
+        if (!hasReadContactsPermission()) return null
+        val cleaned = rawNumber.trim()
+        if (cleaned.isEmpty()) return null
+
+        val lookupUri = Uri.withAppendedPath(
+            ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+            Uri.encode(cleaned)
+        )
+        return runCatching {
+            appContext.contentResolver.query(
+                lookupUri,
+                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Formats an incoming caller name or number naturally for spoken Hindi/Hinglish announcement.
+     */
+    fun formatCallerForSpeech(contactName: String?, fallbackDisplay: String?, rawNumber: String): String {
+        val known = contactName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackDisplay?.trim()?.takeIf { it.isNotEmpty() }
+        if (known != null) return known
+        val cleaned = rawNumber.trim()
+        return if (cleaned.isNotEmpty()) "ek anjaan number" else "ek unknown caller"
+    }
+
+    /**
+     * Attempts to answer a ringing call using TelecomManager when ANSWER_PHONE_CALLS is granted.
+     * Note: On Android 13-15 some devices restrict this to the Default Dialer; returns false if rejected.
+     */
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    fun answerRingingCall(): Boolean {
+        if (!hasAnswerPhoneCallsPermission()) return false
+        val telecom = appContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
+        return runCatching {
+            telecom.acceptRingingCall()
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Attempts to reject/end a ringing call using TelecomManager on API 28+ when ANSWER_PHONE_CALLS is granted.
+     */
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    fun endRingingCall(): Boolean {
+        if (!hasAnswerPhoneCallsPermission() || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        val telecom = appContext.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager ?: return false
+        return runCatching {
+            telecom.endCall()
+        }.getOrDefault(false)
     }
 
     /**

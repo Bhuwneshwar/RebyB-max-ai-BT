@@ -86,6 +86,8 @@ fun SettingsScreen(
     bluetoothStatus: BluetoothStatus,
     hasBluetoothConnectPermission: Boolean,
     hasCallingPermissions: Boolean,
+    hasCallScreeningRole: Boolean,
+    hasCallControlPermissions: Boolean,
     toolGroupCount: Int,
     wakeWordModelState: WakeWordModelState,
     availableVoices: List<TtsVoiceOption>,
@@ -102,6 +104,8 @@ fun SettingsScreen(
     onTestAiConnection: () -> Unit,
     onRequestBluetoothPermission: () -> Unit,
     onRequestCallingPermissions: () -> Unit,
+    onRequestCallScreeningRole: () -> Unit,
+    onRequestCallControlPermissions: () -> Unit,
     onDownloadWakeModel: () -> Unit,
     onImportWakeModelZip: () -> Unit,
     onDeleteWakeModel: () -> Unit,
@@ -796,6 +800,68 @@ fun SettingsScreen(
                         Text("Grant Bluetooth Connect Permission")
                     }
                 }
+            }
+
+            // 5B. Bluetooth Incoming Call Announcer
+            SettingsCard(title = "Bluetooth Call Announcer (Incoming Calls)") {
+                SettingsToggleRow(
+                    title = "Announce Incoming Calls on Bluetooth",
+                    subtitle = "Bluetooth headphone connected hone par hi caller name bolkar \"Uthana hai ya kaat dein?\" poochhegi. Kuch na bolne par kuch nahi karegi.",
+                    checked = settings.enableCallAnnouncer,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(enableCallAnnouncer = checked) }
+                    }
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingsToggleRow(
+                    title = "Silence Ringtone During Announcement",
+                    subtitle = "Call aate waqt ringtone mute rakhegi taaki Bluetooth par voice clear sunai de.",
+                    checked = settings.silenceRingtoneOnCallAnnounce,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(silenceRingtoneOnCallAnnounce = checked) }
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = if (hasCallScreeningRole) {
+                        "Call Screening Role: Active ✓"
+                    } else {
+                        "Call Screening Role: Not Set (Required for incoming call announcer)"
+                    },
+                    color = if (hasCallScreeningRole) Color(0xFF34D399) else Color(0xFFFBBF24),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                if (!hasCallScreeningRole) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onRequestCallScreeningRole,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Enable Call Screening Role")
+                    }
+                }
+                if (!hasCallControlPermissions) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onRequestCallControlPermissions,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Grant Contacts & Phone Control Permissions")
+                    }
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Android 13-15 Note: Answer/Reject bolne par app TelecomManager ke saath MacroDroid broadcast (${AndroidAIToolExecutor.ACTION_CALL_DECISION_BROADCAST}, extra: decision=answer/reject) bhi bhejti hai.",
+                    color = VokeyTextSecondary,
+                    fontSize = 11.sp
+                )
             }
 
             // 6. Battery optimization instructions

@@ -18,6 +18,9 @@ import android.os.Looper
 import android.os.PowerManager
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.telephony.PhoneStateListener
+import android.telephony.TelephonyCallback
+import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -26,6 +29,7 @@ import com.rebyb.vokey.R
 import com.rebyb.vokey.RebyBVokeyApp
 import com.rebyb.vokey.ai.AIClient
 import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.conversation.CallVoiceDecision
 import com.rebyb.vokey.conversation.VoiceCommandClassifier
 import com.rebyb.vokey.conversation.VoiceControlAction
 import com.rebyb.vokey.speech.ActivationSoundPlayer
@@ -91,6 +95,9 @@ class VoiceAssistantService : Service() {
     private var consecutiveSilenceTurns = 0
     @Volatile
     private var releaseMicAfterCurrentSpeech = false
+    @Volatile
+    private var incomingCallPromptActive = false
+    private var callStateGuardCallback: Any? = null
 
     private val isForegroundStarted = MutableStateFlow(false)
     private val isArmed = MutableStateFlow(false)
@@ -137,6 +144,15 @@ class VoiceAssistantService : Service() {
                 return START_NOT_STICKY
             }
 
+            ACTION_INCOMING_CALL_ANNOUNCE -> {
+                val callerName = intent.getStringExtra(EXTRA_CALLER_NAME).orEmpty().ifBlank { "ek unknown caller" }
+                val callerNumber = intent.getStringExtra(EXTRA_CALLER_NUMBER).orEmpty()
+                if (promoteToForeground()) {
+                    handleIncomingCallAnnouncement(callerName, callerNumber)
+                }
+                return START_NOT_STICKY
+            }
+
             ACTION_START, null -> {
                 if (promoteToForeground()) {
                     startAssistantSession()
@@ -157,6 +173,7 @@ class VoiceAssistantService : Service() {
         aiJob?.cancel()
         app.bluetoothAudioManager.setOnRoutingChangedListener(null)
         app.aiToolExecutor.setOnCallInitiatedListener(null)
+        unregisterCallStateGuard()
         app.bluetoothAudioManager.restoreNormalAudioRoute()
         releaseWakeLock()
         wakeWordDetector.release()
@@ -255,6 +272,8 @@ class VoiceAssistantService : Service() {
         isThinking.value = false
         consecutiveSilenceTurns = 0
         releaseMicAfterCurrentSpeech = false
+        incomingCallPromptActive = false
+        unregisterCallStateGuard()
         mainHandler.removeCallbacksAndMessages(null)
         aiJob?.cancel()
         aiJob = null
@@ -266,6 +285,169 @@ class VoiceAssistantService : Service() {
         isForegroundStarted.value = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun handleIncomingCallAnnouncement(callerName: String, callerNumber: String) {
+        val btStatus = app.bluetoothAudioManager.refreshStatus()
+        if (!btStatus.isConnected || !btStatus.hasBluetoothSpeaker) {
+            if (!isArmed.value) stopAssistantSession()
+            return
+        }
+
+        val restoreWakeStandbyAfterCall = isArmed.value && app.wakeWordModelManager.getReadyModelDir() != null
+        incomingCallPromptActive = true
+        consecutiveSilenceTurns = 0
+        aiJob?.cancel()
+        isThinking.value = false
+        wakeWordDetector.stop()
+        speechRecognizerManager.cancel()
+        textToSpeechManager.stop()
+
+        clearError()
+        acquireWakeLock()
+
+        val settings = app.settingsManager.settings.value
+        val useCommRoute = app.bluetoothAudioManager.activateAssistantAudioRoute(preferBluetooth = true)
+
+        registerCallStateGuard { callState ->
+            if (!incomingCallPromptActive) return@registerCallStateGuard
+            if (callState == TelephonyManager.CALL_STATE_OFFHOOK) {
+                // User manually answered via phone/headset: immediately yield audio to call
+                incomingCallPromptActive = false
+                unregisterCallStateGuard()
+                stopAssistantSession()
+            } else if (callState == TelephonyManager.CALL_STATE_IDLE) {
+                // Caller hung up: stop prompting silently
+                incomingCallPromptActive = false
+                unregisterCallStateGuard()
+                speechRecognizerManager.cancel()
+                textToSpeechManager.stop()
+                restoreAfterIncomingCall(restoreWakeStandbyAfterCall)
+            }
+        }
+
+        val prompt = "Boss, $callerName ka call aa raha hai. Call uthana hai ya kaat dein?"
+        app.conversationManager.addMessage(MessageRole.ASSISTANT, prompt)
+        textToSpeechManager.speak(
+            text = prompt,
+            settings = settings,
+            useCommunicationRoute = useCommRoute
+        ) {
+            if (!incomingCallPromptActive || !isForegroundStarted.value) return@speak
+            if (!hasMicPermission()) {
+                incomingCallPromptActive = false
+                unregisterCallStateGuard()
+                restoreAfterIncomingCall(restoreWakeStandbyAfterCall)
+                return@speak
+            }
+
+            // Turn on AI assistant voice listening for Boss's answer/reject or follow-up command
+            val latestSettings = app.settingsManager.settings.value
+            speechRecognizerManager.startListening(
+                language = latestSettings.language,
+                preferOffline = latestSettings.preferOfflineSpeech,
+                onFinalResult = { recognizedText ->
+                    if (!incomingCallPromptActive) return@startListening
+                    incomingCallPromptActive = false
+                    unregisterCallStateGuard()
+
+                    val historyBeforeTurn = app.conversationManager.messages.value
+                    app.conversationManager.addMessage(MessageRole.USER, recognizedText)
+
+                    when (VoiceCommandClassifier.classifyCallDecision(recognizedText)) {
+                        CallVoiceDecision.ANSWER -> {
+                            app.aiToolExecutor.dispatchCallDecisionBroadcast("answer", callerName, callerNumber)
+                            app.contactsHelper.answerRingingCall()
+                            val ack = "Theek hai boss, call utha rahi hoon!"
+                            app.conversationManager.addMessage(MessageRole.ASSISTANT, ack)
+                            textToSpeechManager.speak(ack, latestSettings, useCommRoute) {
+                                stopAssistantSession()
+                            }
+                        }
+
+                        CallVoiceDecision.REJECT -> {
+                            app.aiToolExecutor.dispatchCallDecisionBroadcast("reject", callerName, callerNumber)
+                            app.contactsHelper.endRingingCall()
+                            val ack = "Theek hai boss, call kaat di hai."
+                            app.conversationManager.addMessage(MessageRole.ASSISTANT, ack)
+                            textToSpeechManager.speak(ack, latestSettings, useCommRoute) {
+                                restoreAfterIncomingCall(restoreWakeStandbyAfterCall)
+                            }
+                        }
+
+                        CallVoiceDecision.AI_QUERY -> {
+                            // Boss asked something else — keep AI assistant active
+                            isInActiveConversation.value =
+                                latestSettings.conversationMode == ConversationMode.CONTINUOUS
+                            processAiTurn(
+                                userText = recognizedText,
+                                historySnapshot = historyBeforeTurn,
+                                settings = latestSettings,
+                                useCommRoute = useCommRoute
+                            )
+                        }
+                    }
+                },
+                onError = { _, _ ->
+                    // On silence or timeout, do nothing to the call and quietly restore prior state
+                    if (!incomingCallPromptActive) return@startListening
+                    incomingCallPromptActive = false
+                    unregisterCallStateGuard()
+                    speechRecognizerManager.clearError()
+                    restoreAfterIncomingCall(restoreWakeStandbyAfterCall)
+                }
+            )
+        }
+    }
+
+    private fun restoreAfterIncomingCall(restoreWakeStandby: Boolean) {
+        if (restoreWakeStandby && isForegroundStarted.value) {
+            isArmed.value = true
+            isInActiveConversation.value = false
+            startWakeWordStandby()
+        } else {
+            stopAssistantSession()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun registerCallStateGuard(onStateChanged: (Int) -> Unit) {
+        unregisterCallStateGuard()
+        if (!app.contactsHelper.hasReadPhoneStatePermission()) return
+        val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val callback = object : TelephonyCallback(), TelephonyCallback.CallStateListener {
+                override fun onCallStateChanged(state: Int) {
+                    mainHandler.post { onStateChanged(state) }
+                }
+            }
+            if (runCatching { tm.registerTelephonyCallback(mainExecutor, callback) }.isSuccess) {
+                callStateGuardCallback = callback
+            }
+        } else {
+            val listener = object : PhoneStateListener() {
+                @Deprecated("Deprecated in Java")
+                override fun onCallStateChanged(state: Int, phoneNumber: String?) {
+                    mainHandler.post { onStateChanged(state) }
+                }
+            }
+            if (runCatching { tm.listen(listener, PhoneStateListener.LISTEN_CALL_STATE) }.isSuccess) {
+                callStateGuardCallback = listener
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun unregisterCallStateGuard() {
+        val registered = callStateGuardCallback ?: return
+        callStateGuardCallback = null
+        val tm = getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && registered is TelephonyCallback) {
+            runCatching { tm.unregisterTelephonyCallback(registered) }
+        } else if (registered is PhoneStateListener) {
+            runCatching { tm.listen(registered, PhoneStateListener.LISTEN_NONE) }
+        }
     }
 
     private fun promoteToForeground(): Boolean {
@@ -803,6 +985,9 @@ class VoiceAssistantService : Service() {
         const val ACTION_START = "com.rebyb.vokey.action.START"
         const val ACTION_STOP = "com.rebyb.vokey.action.STOP"
         const val ACTION_TRIGGER_COMMAND = "com.rebyb.vokey.action.TRIGGER_COMMAND"
+        const val ACTION_INCOMING_CALL_ANNOUNCE = "com.rebyb.vokey.action.INCOMING_CALL_ANNOUNCE"
+        private const val EXTRA_CALLER_NAME = "extra_caller_name"
+        private const val EXTRA_CALLER_NUMBER = "extra_caller_number"
 
         fun startIntent(context: Context): Intent =
             Intent(context, VoiceAssistantService::class.java).apply { action = ACTION_START }
@@ -812,5 +997,15 @@ class VoiceAssistantService : Service() {
 
         fun triggerCommandIntent(context: Context): Intent =
             Intent(context, VoiceAssistantService::class.java).apply { action = ACTION_TRIGGER_COMMAND }
+
+        fun incomingCallIntent(
+            context: Context,
+            callerName: String,
+            callerNumber: String
+        ): Intent = Intent(context, VoiceAssistantService::class.java).apply {
+            action = ACTION_INCOMING_CALL_ANNOUNCE
+            putExtra(EXTRA_CALLER_NAME, callerName)
+            putExtra(EXTRA_CALLER_NUMBER, callerNumber)
+        }
     }
 }

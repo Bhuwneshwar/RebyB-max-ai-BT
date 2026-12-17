@@ -195,6 +195,25 @@ class AndroidAIToolExecutor(
         return sendMacroToolBroadcast(group, tool, sampleParams)
     }
 
+    /**
+     * Broadcasts an incoming-call decision ("answer" or "reject") explicitly to
+     * installed automation apps (MacroDroid / Tasker) for Android 14/15 compatibility.
+     */
+    fun dispatchCallDecisionBroadcast(
+        decision: String,
+        callerName: String,
+        callerNumber: String
+    ): List<String> {
+        val baseIntent = Intent(ACTION_CALL_DECISION_BROADCAST).apply {
+            putExtra("decision", decision)
+            putExtra("caller_name", callerName)
+            putExtra("caller_number", callerNumber)
+            putExtra("timestamp", System.currentTimeMillis())
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+        }
+        return dispatchBroadcastToAutomationApps(baseIntent, explicitPackage = "")
+    }
+
     private fun executeGetDateTime(): String {
         val now = Date()
         val formatted = SimpleDateFormat("EEEE, dd MMMM yyyy, hh:mm a", Locale.getDefault()).format(now)
@@ -447,6 +466,7 @@ class AndroidAIToolExecutor(
 
     companion object {
         const val ACTION_AI_TOOL_BROADCAST = "com.rebyb.vokey.ACTION_AI_TOOL"
+        const val ACTION_CALL_DECISION_BROADCAST = "com.rebyb.vokey.ACTION_CALL_DECISION"
         private const val EMPTY_OBJECT_SCHEMA = ""
         private val KNOWN_AUTOMATION_PACKAGES = listOf(
             "com.arlosoft.macrodroid",

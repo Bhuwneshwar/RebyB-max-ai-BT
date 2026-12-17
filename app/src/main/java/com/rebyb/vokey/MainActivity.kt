@@ -1,6 +1,7 @@
 package com.rebyb.vokey
 
 import android.Manifest
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -60,6 +61,8 @@ class MainActivity : ComponentActivity() {
     private val hasNotificationPermissionFlow = MutableStateFlow(false)
     private val hasBtPermissionFlow = MutableStateFlow(false)
     private val hasCallingPermissionsFlow = MutableStateFlow(false)
+    private val hasCallScreeningRoleFlow = MutableStateFlow(false)
+    private val hasCallControlPermissionsFlow = MutableStateFlow(false)
     private val serviceStateFlow = MutableStateFlow(VoiceServiceState())
 
     private var boundService: VoiceAssistantService? = null
@@ -95,6 +98,8 @@ class MainActivity : ComponentActivity() {
         hasNotificationPermissionFlow.value = hasNotificationPermission()
         hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
         hasCallingPermissionsFlow.value = checkCallingPermissions()
+        hasCallScreeningRoleFlow.value = checkCallScreeningRole()
+        hasCallControlPermissionsFlow.value = checkCallControlPermissions()
         aiClient = AIClient(
             memoryManager = app.memoryManager,
             toolExecutor = app.aiToolExecutor
@@ -113,6 +118,8 @@ class MainActivity : ComponentActivity() {
                 val hasNotificationPermission by hasNotificationPermissionFlow.collectAsState()
                 val hasBtPermission by hasBtPermissionFlow.collectAsState()
                 val hasCallingPermissions by hasCallingPermissionsFlow.collectAsState()
+                val hasCallScreeningRole by hasCallScreeningRoleFlow.collectAsState()
+                val hasCallControlPermissions by hasCallControlPermissionsFlow.collectAsState()
 
                 var destination by remember { mutableStateOf(AppDestination.ASSISTANT) }
                 var askedOptionalPermissions by remember { mutableStateOf(false) }
@@ -150,6 +157,13 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.RequestMultiplePermissions()
                 ) {
                     hasCallingPermissionsFlow.value = checkCallingPermissions()
+                    hasCallControlPermissionsFlow.value = checkCallControlPermissions()
+                }
+
+                val callRoleLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.StartActivityForResult()
+                ) {
+                    hasCallScreeningRoleFlow.value = checkCallScreeningRole()
                 }
 
                 val btOnlyPermissionLauncher = rememberLauncherForActivityResult(
@@ -263,6 +277,8 @@ class MainActivity : ComponentActivity() {
                             bluetoothStatus = bluetoothStatus,
                             hasBluetoothConnectPermission = hasBtPermission,
                             hasCallingPermissions = hasCallingPermissions,
+                            hasCallScreeningRole = hasCallScreeningRole,
+                            hasCallControlPermissions = hasCallControlPermissions,
                             toolGroupCount = toolGroups.size,
                             wakeWordModelState = wakeWordModelState,
                             availableVoices = serviceState.availableVoices,
@@ -306,6 +322,25 @@ class MainActivity : ComponentActivity() {
                                     )
                                 )
                             },
+                            onRequestCallScreeningRole = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val roleManager = getSystemService(Context.ROLE_SERVICE) as? RoleManager
+                                    if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING)) {
+                                        callRoleLauncher.launch(
+                                            roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)
+                                        )
+                                    }
+                                }
+                            },
+                            onRequestCallControlPermissions = {
+                                callingPermissionsLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_CONTACTS,
+                                        Manifest.permission.ANSWER_PHONE_CALLS,
+                                        Manifest.permission.READ_PHONE_STATE
+                                    )
+                                )
+                            },
                             onDownloadWakeModel = {
                                 app.wakeWordModelManager.downloadDefaultModel()
                             },
@@ -328,6 +363,8 @@ class MainActivity : ComponentActivity() {
                                 hasNotificationPermissionFlow.value = hasNotificationPermission()
                                 hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
                                 hasCallingPermissionsFlow.value = checkCallingPermissions()
+                                hasCallScreeningRoleFlow.value = checkCallScreeningRole()
+                                hasCallControlPermissionsFlow.value = checkCallControlPermissions()
                                 destination = AppDestination.ASSISTANT
                             }
                         )
@@ -370,6 +407,8 @@ class MainActivity : ComponentActivity() {
         hasNotificationPermissionFlow.value = hasNotificationPermission()
         hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
         hasCallingPermissionsFlow.value = checkCallingPermissions()
+        hasCallScreeningRoleFlow.value = checkCallScreeningRole()
+        hasCallControlPermissionsFlow.value = checkCallControlPermissions()
         app.bluetoothAudioManager.refreshStatus()
         if (granted) {
             boundService?.clearError()
@@ -434,6 +473,21 @@ class MainActivity : ComponentActivity() {
     private fun checkCallingPermissions(): Boolean {
         return app.contactsHelper.hasReadContactsPermission() &&
             app.contactsHelper.hasCallPhonePermission()
+    }
+
+    private fun checkCallControlPermissions(): Boolean {
+        return app.contactsHelper.hasReadContactsPermission() &&
+            app.contactsHelper.hasAnswerPhoneCallsPermission() &&
+            app.contactsHelper.hasReadPhoneStatePermission()
+    }
+
+    private fun checkCallScreeningRole(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(Context.ROLE_SERVICE) as? RoleManager
+            roleManager?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+        } else {
+            false
+        }
     }
 
     private fun checkMicPermission(): Boolean {

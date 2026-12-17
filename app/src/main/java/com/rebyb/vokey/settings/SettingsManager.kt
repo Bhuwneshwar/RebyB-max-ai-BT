@@ -118,6 +118,8 @@ class SettingsManager(context: Context) {
             enableAutomationTool = prefs.getBoolean(KEY_ENABLE_AUTOMATION_TOOL, true),
             enableCallingTools = prefs.getBoolean(KEY_ENABLE_CALLING_TOOLS, true),
             enableCustomToolGroups = prefs.getBoolean(KEY_ENABLE_CUSTOM_TOOL_GROUPS, true),
+            enableCallAnnouncer = prefs.getBoolean(KEY_ENABLE_CALL_ANNOUNCER, true),
+            silenceRingtoneOnCallAnnounce = prefs.getBoolean(KEY_SILENCE_RINGTONE_ON_CALL, true),
             language = language,
             voicePreference = voice,
             selectedTtsVoiceName = prefs.getString(KEY_SELECTED_TTS_VOICE, "") ?: "",
@@ -147,6 +149,8 @@ class SettingsManager(context: Context) {
             .putBoolean(KEY_ENABLE_AUTOMATION_TOOL, settings.enableAutomationTool)
             .putBoolean(KEY_ENABLE_CALLING_TOOLS, settings.enableCallingTools)
             .putBoolean(KEY_ENABLE_CUSTOM_TOOL_GROUPS, settings.enableCustomToolGroups)
+            .putBoolean(KEY_ENABLE_CALL_ANNOUNCER, settings.enableCallAnnouncer)
+            .putBoolean(KEY_SILENCE_RINGTONE_ON_CALL, settings.silenceRingtoneOnCallAnnounce)
             .putString(KEY_LANGUAGE, settings.language.name)
             .putString(KEY_VOICE_PREF, settings.voicePreference.name)
             .putString(KEY_SELECTED_TTS_VOICE, settings.selectedTtsVoiceName)
@@ -176,6 +180,8 @@ class SettingsManager(context: Context) {
         private const val KEY_ENABLE_AUTOMATION_TOOL = "enable_automation_tool"
         private const val KEY_ENABLE_CALLING_TOOLS = "enable_calling_tools"
         private const val KEY_ENABLE_CUSTOM_TOOL_GROUPS = "enable_custom_tool_groups"
+        private const val KEY_ENABLE_CALL_ANNOUNCER = "enable_call_announcer"
+        private const val KEY_SILENCE_RINGTONE_ON_CALL = "silence_ringtone_on_call"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_VOICE_PREF = "voice_preference"
         private const val KEY_SELECTED_TTS_VOICE = "selected_tts_voice"

@@ -96,6 +96,8 @@ data class AssistantSettings(
     val enableAutomationTool: Boolean = true,
     val enableCallingTools: Boolean = true,
     val enableCustomToolGroups: Boolean = true,
+    val enableCallAnnouncer: Boolean = true,
+    val silenceRingtoneOnCallAnnounce: Boolean = true,
     val language: AssistantLanguage = AssistantLanguage.HINGLISH,
     val voicePreference: VoicePreference = VoicePreference.FEMALE_HINDI,
     val selectedTtsVoiceName: String = "",
