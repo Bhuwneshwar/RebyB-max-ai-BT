@@ -116,7 +116,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 - **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
 - **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
 - **Commands**:
-  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` + `VoiceCommandClassifierTest`: 5/5 passing)
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `ContactsHelperTest` 3 + `ToolGroupManagerTest` 3 + `VoiceCommandClassifierTest` 4 = 14/14 passing)
   - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
   - `bash ./build.sh release --offline` → builds & verifies release APK
 - **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
@@ -125,4 +125,15 @@ Declared in `app/src/main/AndroidManifest.xml`:
 
 ## 7. Current Status & Planned Next Work
 - **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Foreground Notification + MCP-Style Intent Tool Groups + Bluetooth Incoming Call Announcer (`VokeyCallScreeningService` + `ACTION_CALL_DECISION` MacroDroid/TelecomManager decision handling).
-- **Pending / Discussed Next Feature** *(not yet implemented)*: Tasker/MacroDroid event plugin & Android broadcast intent triggers upon wake-word/command events.
+- **Pending / Discussed Next Feature** *(not yet implemented)*: Dedicated Tasker Plugin Event (`com.joaomgcd:taskerpluginlibrary`) + Wake-Word (`"Max"`) Broadcast Intent trigger (`ACTION_WAKE_WORD_DETECTED`) — planned earlier and paused pending user confirmation.
+
+---
+
+## 8. Conversation Summary & User Preferences (Session Handoff)
+- **User Language & Workflow**: Prefers simple Hinglish explanations, always planning before major architectural changes, zero hardcoded API keys, running JVM unit tests + `apksigner`-verified `RebyB-Vokey.apk` build + pushing updates to `Bhuwneshwar/RebyB-max-ai-BT` (`main`).
+- **Device & Automation Context**: Non-root `aarch64` Android 15 phone; uses **MacroDroid** (`com.arlosoft.macrodroid`) for system automation (`ACTION_AI_TOOL`, `ACTION_MACRO_TOOL`, `ACTION_CALL_DECISION` explicit package-targeted broadcasts).
+- **Key Decisions Made**:
+  1. Built offline `"Max"` wake-word detection using local Vosk (`vosk-android:0.3.75`) instead of Picovoice Porcupine so custom wake words work without cloud access keys.
+  2. Verified on-device filtered `ContactsContract` lookup (max 5 matches + Devanagari transliteration) instead of dumping full contacts into LLM context.
+  3. Built MCP-style 2-level Intent Tool Groups (`ToolGroupManager` + `ToolGroupsScreen`) and omitted empty `"parameters"` schemas for zero-arg tools so Gemini/OpenAI/Groq tool calling works without HTTP 400.
+  4. Explained Android 13–15 OS block on injecting TTS into cellular call uplink; implemented Approach 1 (`VokeyCallScreeningService` + `ROLE_CALL_SCREENING` + Bluetooth-only ringtone silencing + caller announcement + voice Answer/Reject + silence no-op).
