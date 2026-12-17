@@ -1,0 +1,681 @@
+package com.rebyb.vokey.ui
+
+import android.content.Context
+import android.content.Intent
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.rebyb.vokey.speech.TtsVoiceOption
+import com.rebyb.vokey.wakeword.WakeWordModelState
+import com.rebyb.vokey.ui.theme.VokeyBackground
+import com.rebyb.vokey.ui.theme.VokeyBorder
+import com.rebyb.vokey.ui.theme.VokeyPrimary
+import com.rebyb.vokey.ui.theme.VokeySecondary
+import com.rebyb.vokey.ui.theme.VokeySurface
+import com.rebyb.vokey.ui.theme.VokeySurfaceElevated
+import com.rebyb.vokey.ui.theme.VokeyTextPrimary
+import com.rebyb.vokey.ui.theme.VokeyTextSecondary
+import java.util.Locale
+
+/**
+ * Full dark-themed Settings screen for wake word, AI provider, voice, language,
+ * conversation mode, Bluetooth audio preference, and battery optimization guidance.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    settings: AssistantSettings,
+    bluetoothStatus: BluetoothStatus,
+    hasBluetoothConnectPermission: Boolean,
+    wakeWordModelState: WakeWordModelState,
+    availableVoices: List<TtsVoiceOption>,
+    activeVoiceLabel: String,
+    isTtsSpeaking: Boolean,
+    isTestingAi: Boolean,
+    aiTestResult: String?,
+    onUpdateSettings: ((AssistantSettings) -> AssistantSettings) -> Unit,
+    onSelectAiProvider: (AiProviderType) -> Unit,
+    onTestAiConnection: () -> Unit,
+    onRequestBluetoothPermission: () -> Unit,
+    onDownloadWakeModel: () -> Unit,
+    onImportWakeModelZip: () -> Unit,
+    onDeleteWakeModel: () -> Unit,
+    onTestTtsVoice: () -> Unit,
+    onStopTtsVoice: () -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    var showApiKey by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VokeyBackground)
+            .systemBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        // Top bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = "Back",
+                    tint = VokeyTextPrimary
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Column {
+                Text(
+                    text = "Settings",
+                    color = VokeyTextPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "RebyB Vokey Configuration",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 1. Wake word configuration
+            SettingsCard(title = "Wake Word") {
+                OutlinedTextField(
+                    value = settings.wakeWord,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(wakeWord = value) }
+                    },
+                    label = { Text("Wake word (default: Max)") },
+                    singleLine = true,
+                    colors = vokeyTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "Wake-word Sensitivity: ${String.format(Locale.US, "%.2f", settings.wakeWordSensitivity)}",
+                    color = VokeyTextPrimary,
+                    fontSize = 13.sp
+                )
+                Slider(
+                    value = settings.wakeWordSensitivity,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(wakeWordSensitivity = value) }
+                    },
+                    valueRange = 0.2f..1.0f,
+                    colors = vokeySliderColors()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                val modelStatusLabel = when (wakeWordModelState) {
+                    is WakeWordModelState.Ready -> "Offline Vosk Model: Ready (On-Device)"
+                    is WakeWordModelState.NotInstalled -> "Offline Vosk Model: Not Installed (~36 MB)"
+                    is WakeWordModelState.Downloading -> "Downloading: ${wakeWordModelState.progressPercent}%"
+                    is WakeWordModelState.Extracting -> "Extracting model archive..."
+                    is WakeWordModelState.Error -> "Error: ${wakeWordModelState.message}"
+                }
+                Text(
+                    text = modelStatusLabel,
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                if (wakeWordModelState is WakeWordModelState.Downloading) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { (wakeWordModelState.progressPercent / 100f).coerceIn(0f, 1f) },
+                        color = VokeyPrimary,
+                        trackColor = VokeySurfaceElevated,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (wakeWordModelState is WakeWordModelState.Ready) {
+                        OutlinedButton(
+                            onClick = onDeleteWakeModel,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, VokeyBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyTextSecondary)
+                        ) {
+                            Text("Remove Model", fontSize = 12.sp)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onDownloadWakeModel,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, VokeyPrimary),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary)
+                        ) {
+                            Text("Download (~36 MB)", fontSize = 12.sp)
+                        }
+                        TextButton(onClick = onImportWakeModelZip) {
+                            Text("Import ZIP", color = VokeySecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Android Note: Hardware DSP VoiceInteractionService / AlwaysOnHotwordDetector sirf pre-installed system assistant apps ke liye reserved hota hai. User-installed apps mein offline wake-word Foreground Service ke through chalta hai (app visible hote waqt start karna zaroori hai).",
+                    color = VokeyTextSecondary,
+                    fontSize = 11.sp
+                )
+            }
+
+            // 2. AI API configuration
+            SettingsCard(title = "AI API Provider") {
+                Text(
+                    text = "Provider Preset",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    AiProviderType.entries.forEach { provider ->
+                        FilterChip(
+                            selected = settings.aiProvider == provider,
+                            onClick = { onSelectAiProvider(provider) },
+                            label = { Text(provider.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = VokeyPrimary.copy(alpha = 0.2f),
+                                selectedLabelColor = VokeyPrimary,
+                                containerColor = VokeySurfaceElevated,
+                                labelColor = VokeyTextSecondary
+                            )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = settings.aiEndpoint,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(aiEndpoint = value) }
+                    },
+                    label = { Text("API Endpoint URL") },
+                    singleLine = true,
+                    colors = vokeyTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = settings.aiModel,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(aiModel = value) }
+                    },
+                    label = { Text("Model Name") },
+                    singleLine = true,
+                    colors = vokeyTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = settings.aiApiKey,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(aiApiKey = value) }
+                    },
+                    label = { Text("API Key (Stored Locally Only)") },
+                    singleLine = true,
+                    visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showApiKey = !showApiKey }) {
+                            Text(
+                                text = if (showApiKey) "Hide" else "Show",
+                                color = VokeyPrimary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    },
+                    colors = vokeyTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onTestAiConnection,
+                    enabled = !isTestingAi,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isTestingAi) "Testing Connection..." else "Test AI Connection")
+                }
+                if (!aiTestResult.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = aiTestResult,
+                        color = if (aiTestResult.startsWith("Connected")) Color(0xFF34D399) else Color(0xFFF87171),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            // 3. Language & Voice selection
+            SettingsCard(title = "Voice & Language") {
+                Text(
+                    text = "Language",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                AssistantLanguage.entries.forEach { lang ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onUpdateSettings { it.copy(language = lang) } }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = settings.language == lang,
+                            onClick = { onUpdateSettings { it.copy(language = lang) } },
+                            colors = RadioButtonDefaults.colors(selectedColor = VokeyPrimary)
+                        )
+                        Text(text = lang.label, color = VokeyTextPrimary, fontSize = 14.sp)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "TTS Voice Preference",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                VoicePreference.entries.forEach { voice ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onUpdateSettings { it.copy(voicePreference = voice) } }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = settings.voicePreference == voice,
+                            onClick = { onUpdateSettings { it.copy(voicePreference = voice) } },
+                            colors = RadioButtonDefaults.colors(selectedColor = VokeySecondary)
+                        )
+                        Text(text = voice.label, color = VokeyTextPrimary, fontSize = 14.sp)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Speech Speed: ${String.format(Locale.US, "%.2fx", settings.speechRate)}",
+                    color = VokeyTextPrimary,
+                    fontSize = 13.sp
+                )
+                Slider(
+                    value = settings.speechRate,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(speechRate = value) }
+                    },
+                    valueRange = 0.6f..1.6f,
+                    colors = vokeySliderColors()
+                )
+
+                Text(
+                    text = "Speech Pitch: ${String.format(Locale.US, "%.2f", settings.speechPitch)}",
+                    color = VokeyTextPrimary,
+                    fontSize = 13.sp
+                )
+                Slider(
+                    value = settings.speechPitch,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(speechPitch = value) }
+                    },
+                    valueRange = 0.7f..1.4f,
+                    colors = vokeySliderColors()
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Active Voice: $activeVoiceLabel",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                if (availableVoices.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Specific Installed Voice (Optional)",
+                        color = VokeyTextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onUpdateSettings { it.copy(selectedTtsVoiceName = "") } }
+                            .padding(vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = settings.selectedTtsVoiceName.isBlank(),
+                            onClick = { onUpdateSettings { it.copy(selectedTtsVoiceName = "") } },
+                            colors = RadioButtonDefaults.colors(selectedColor = VokeyPrimary)
+                        )
+                        Text(
+                            text = "Auto (Best Female Hindi)",
+                            color = VokeyTextPrimary,
+                            fontSize = 13.sp
+                        )
+                    }
+                    availableVoices.take(6).forEach { voice ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onUpdateSettings { it.copy(selectedTtsVoiceName = voice.name) } }
+                                .padding(vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = settings.selectedTtsVoiceName == voice.name,
+                                onClick = { onUpdateSettings { it.copy(selectedTtsVoiceName = voice.name) } },
+                                colors = RadioButtonDefaults.colors(selectedColor = VokeyPrimary)
+                            )
+                            Text(
+                                text = voice.label,
+                                color = VokeyTextPrimary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = { if (isTtsSpeaking) onStopTtsVoice() else onTestTtsVoice() },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isTtsSpeaking) "Stop Voice Test" else "Test Hindi Voice (\"Haan boss...\")")
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Prefer Offline Speech Recognition",
+                            color = VokeyTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Device par offline Hindi/English speech pack downloaded hone par hi ON karein.",
+                            color = VokeyTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.preferOfflineSpeech,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(preferOfflineSpeech = checked) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF04131D),
+                            checkedTrackColor = VokeyPrimary
+                        )
+                    )
+                }
+            }
+
+            // 4. Conversation mode
+            SettingsCard(title = "Conversation Mode") {
+                ConversationMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onUpdateSettings { it.copy(conversationMode = mode) } }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        RadioButton(
+                            selected = settings.conversationMode == mode,
+                            onClick = { onUpdateSettings { it.copy(conversationMode = mode) } },
+                            colors = RadioButtonDefaults.colors(selectedColor = VokeyPrimary)
+                        )
+                        Column(modifier = Modifier.padding(top = 6.dp)) {
+                            Text(
+                                text = mode.label,
+                                color = VokeyTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = mode.description,
+                                color = VokeyTextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 5. Bluetooth audio preference
+            SettingsCard(title = "Bluetooth Audio") {
+                Text(
+                    text = "${bluetoothStatus.label} • Profile: ${bluetoothStatus.profileLabel}",
+                    color = if (bluetoothStatus.isConnected) Color(0xFF34D399) else VokeyTextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Use Bluetooth Headset Mic & Speaker",
+                            color = VokeyTextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = "Bluetooth headphones connect hone par automatically mic input aur TTS output switch karein.",
+                            color = VokeyTextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.preferBluetoothAudio,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(preferBluetoothAudio = checked) }
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFF04131D),
+                            checkedTrackColor = VokeyPrimary
+                        )
+                    )
+                }
+                if (!hasBluetoothConnectPermission) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onRequestBluetoothPermission,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Grant Bluetooth Connect Permission")
+                    }
+                }
+            }
+
+            // 6. Battery optimization instructions
+            SettingsCard(title = "Battery Optimization (Screen-Off Mode)") {
+                val powerManager = remember {
+                    context.getSystemService(Context.POWER_SERVICE) as PowerManager
+                }
+                val isUnrestricted = remember(context) {
+                    runCatching { powerManager.isIgnoringBatteryOptimizations(context.packageName) }
+                        .getOrDefault(false)
+                }
+                Text(
+                    text = if (isUnrestricted) {
+                        "Status: Unrestricted (Battery optimization disabled ✓)"
+                    } else {
+                        "Status: Optimized (Screen OFF stability ke liye Unrestricted karein)"
+                    },
+                    color = if (isUnrestricted) Color(0xFF34D399) else Color(0xFFFBBF24),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Screen OFF hone par microphone foreground service ko stable rakhne ke liye Android Battery Optimization ko \"Unrestricted\" par set karein:\n" +
+                        "1. Niche button tap karke Battery settings kholein.\n" +
+                        "2. RebyB Vokey select karein.\n" +
+                        "3. \"Unrestricted\" / \"Don't optimize\" choose karein.",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        runCatching { context.startActivity(intent) }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Open Battery Optimization Settings")
+                }
+            }
+
+            Button(
+                onClick = onBack,
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VokeyPrimary,
+                    contentColor = Color(0xFF04131D)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text("Done", fontWeight = FontWeight.SemiBold)
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = VokeySurface),
+        border = BorderStroke(1.dp, VokeyBorder)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                color = VokeyPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun vokeyTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = VokeyTextPrimary,
+    unfocusedTextColor = VokeyTextPrimary,
+    focusedBorderColor = VokeyPrimary,
+    unfocusedBorderColor = VokeyBorder,
+    focusedLabelColor = VokeyPrimary,
+    unfocusedLabelColor = VokeyTextSecondary,
+    cursorColor = VokeyPrimary
+)
+
+@Composable
+private fun vokeySliderColors() = SliderDefaults.colors(
+    thumbColor = VokeyPrimary,
+    activeTrackColor = VokeyPrimary,
+    inactiveTrackColor = VokeySurfaceElevated
+)

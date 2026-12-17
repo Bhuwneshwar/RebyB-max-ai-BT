@@ -1,0 +1,156 @@
+package com.rebyb.vokey.settings
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.rebyb.vokey.ui.AiConnectionStatus
+import com.rebyb.vokey.ui.AiProviderType
+import com.rebyb.vokey.ui.AssistantLanguage
+import com.rebyb.vokey.ui.AssistantSettings
+import com.rebyb.vokey.ui.ConversationMode
+import com.rebyb.vokey.ui.VoicePreference
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Manages persistent application settings via private SharedPreferences.
+ * API credentials are entered by the user at runtime and never hardcoded.
+ */
+class SettingsManager(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<AssistantSettings> = _settings.asStateFlow()
+
+    /**
+     * Updates and persists all assistant settings atomically.
+     */
+    fun updateSettings(transform: (AssistantSettings) -> AssistantSettings) {
+        val updated = transform(_settings.value)
+        val sanitized = updated.copy(
+            wakeWord = updated.wakeWord.trim().ifEmpty { "Max" },
+            wakeWordSensitivity = updated.wakeWordSensitivity.coerceIn(0.2f, 1.0f),
+            speechRate = updated.speechRate.coerceIn(0.6f, 1.6f),
+            speechPitch = updated.speechPitch.coerceIn(0.7f, 1.4f),
+            aiEndpoint = updated.aiEndpoint.trim(),
+            aiApiKey = updated.aiApiKey.trim(),
+            aiModel = updated.aiModel.trim()
+        )
+        saveSettings(sanitized)
+        _settings.value = sanitized
+    }
+
+    /**
+     * Switches the AI provider preset and optionally fills its default endpoint and model.
+     */
+    fun selectAiProvider(provider: AiProviderType) {
+        updateSettings { current ->
+            if (provider == AiProviderType.CUSTOM) {
+                current.copy(aiProvider = provider)
+            } else {
+                current.copy(
+                    aiProvider = provider,
+                    aiEndpoint = provider.defaultEndpoint,
+                    aiModel = provider.defaultModel
+                )
+            }
+        }
+    }
+
+    /**
+     * Returns whether enough AI configuration is present to make API requests.
+     */
+    fun getAiConnectionStatus(current: AssistantSettings = _settings.value): AiConnectionStatus {
+        val hasEndpoint = current.aiEndpoint.startsWith("http://") || current.aiEndpoint.startsWith("https://")
+        val hasKey = current.aiApiKey.isNotBlank()
+        val hasModel = current.aiModel.isNotBlank()
+        return when {
+            hasEndpoint && hasKey && hasModel -> AiConnectionStatus(
+                isConfigured = true,
+                label = "AI: ${current.aiProvider.label}"
+            )
+            !hasKey -> AiConnectionStatus(
+                isConfigured = false,
+                label = "AI: Key Needed"
+            )
+            else -> AiConnectionStatus(
+                isConfigured = false,
+                label = "AI: Check Setup"
+            )
+        }
+    }
+
+    private fun loadSettings(): AssistantSettings {
+        val providerName = prefs.getString(KEY_AI_PROVIDER, AiProviderType.OPENAI_COMPATIBLE.name)
+        val provider = AiProviderType.entries.firstOrNull { it.name == providerName }
+            ?: AiProviderType.OPENAI_COMPATIBLE
+
+        val langName = prefs.getString(KEY_LANGUAGE, AssistantLanguage.HINGLISH.name)
+        val language = AssistantLanguage.entries.firstOrNull { it.name == langName }
+            ?: AssistantLanguage.HINGLISH
+
+        val voiceName = prefs.getString(KEY_VOICE_PREF, VoicePreference.FEMALE_HINDI.name)
+        val voice = VoicePreference.entries.firstOrNull { it.name == voiceName }
+            ?: VoicePreference.FEMALE_HINDI
+
+        val modeName = prefs.getString(KEY_CONVERSATION_MODE, ConversationMode.CONTINUOUS.name)
+        val mode = ConversationMode.entries.firstOrNull { it.name == modeName }
+            ?: ConversationMode.CONTINUOUS
+
+        return AssistantSettings(
+            wakeWord = prefs.getString(KEY_WAKE_WORD, "Max") ?: "Max",
+            wakeWordSensitivity = prefs.getFloat(KEY_WAKE_SENSITIVITY, 0.65f),
+            aiProvider = provider,
+            aiEndpoint = prefs.getString(KEY_AI_ENDPOINT, provider.defaultEndpoint) ?: provider.defaultEndpoint,
+            aiApiKey = prefs.getString(KEY_AI_API_KEY, "") ?: "",
+            aiModel = prefs.getString(KEY_AI_MODEL, provider.defaultModel) ?: provider.defaultModel,
+            language = language,
+            voicePreference = voice,
+            selectedTtsVoiceName = prefs.getString(KEY_SELECTED_TTS_VOICE, "") ?: "",
+            speechRate = prefs.getFloat(KEY_SPEECH_RATE, 1.0f),
+            speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 1.05f),
+            conversationMode = mode,
+            preferBluetoothAudio = prefs.getBoolean(KEY_PREFER_BLUETOOTH, true),
+            preferOfflineSpeech = prefs.getBoolean(KEY_PREFER_OFFLINE_SPEECH, false)
+        )
+    }
+
+    private fun saveSettings(settings: AssistantSettings) {
+        prefs.edit()
+            .putString(KEY_WAKE_WORD, settings.wakeWord)
+            .putFloat(KEY_WAKE_SENSITIVITY, settings.wakeWordSensitivity)
+            .putString(KEY_AI_PROVIDER, settings.aiProvider.name)
+            .putString(KEY_AI_ENDPOINT, settings.aiEndpoint)
+            .putString(KEY_AI_API_KEY, settings.aiApiKey)
+            .putString(KEY_AI_MODEL, settings.aiModel)
+            .putString(KEY_LANGUAGE, settings.language.name)
+            .putString(KEY_VOICE_PREF, settings.voicePreference.name)
+            .putString(KEY_SELECTED_TTS_VOICE, settings.selectedTtsVoiceName)
+            .putFloat(KEY_SPEECH_RATE, settings.speechRate)
+            .putFloat(KEY_SPEECH_PITCH, settings.speechPitch)
+            .putString(KEY_CONVERSATION_MODE, settings.conversationMode.name)
+            .putBoolean(KEY_PREFER_BLUETOOTH, settings.preferBluetoothAudio)
+            .putBoolean(KEY_PREFER_OFFLINE_SPEECH, settings.preferOfflineSpeech)
+            .apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "rebyb_vokey_settings"
+        private const val KEY_WAKE_WORD = "wake_word"
+        private const val KEY_WAKE_SENSITIVITY = "wake_word_sensitivity"
+        private const val KEY_AI_PROVIDER = "ai_provider"
+        private const val KEY_AI_ENDPOINT = "ai_endpoint"
+        private const val KEY_AI_API_KEY = "ai_api_key"
+        private const val KEY_AI_MODEL = "ai_model"
+        private const val KEY_LANGUAGE = "language"
+        private const val KEY_VOICE_PREF = "voice_preference"
+        private const val KEY_SELECTED_TTS_VOICE = "selected_tts_voice"
+        private const val KEY_SPEECH_RATE = "speech_rate"
+        private const val KEY_SPEECH_PITCH = "speech_pitch"
+        private const val KEY_CONVERSATION_MODE = "conversation_mode"
+        private const val KEY_PREFER_BLUETOOTH = "prefer_bluetooth_audio"
+        private const val KEY_PREFER_OFFLINE_SPEECH = "prefer_offline_speech"
+    }
+}

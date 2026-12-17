@@ -1,0 +1,150 @@
+package com.rebyb.vokey.ui
+
+/**
+ * High-level runtime state of the voice assistant displayed on the main screen.
+ */
+enum class AssistantStatus(val label: String, val hint: String) {
+    SLEEPING("Sleeping", "Tap Start Listening or say the wake word once active"),
+    LISTENING("Listening", "Sun rahi hoon, boliye Boss..."),
+    THINKING("Thinking", "Aapka sawaal samajh rahi hoon..."),
+    SPEAKING("Speaking", "RebyB Vokey bol rahi hai...")
+}
+
+/**
+ * Conversation flow behavior after wake-word activation.
+ */
+enum class ConversationMode(val label: String, val description: String) {
+    CONTINUOUS(
+        label = "Continuous Mode",
+        description = "Wake word ke baad lagatar baat karein jab tak aap \"Vokey sleep\", \"Stop listening\", ya \"Goodbye\" na kahein."
+    ),
+    SINGLE_COMMAND(
+        label = "Single Command Mode",
+        description = "Ek command sunne aur jawab dene ke baad wapas wake-word listening par laut jayegi."
+    )
+}
+
+/**
+ * Primary recognition and response language preference.
+ */
+enum class AssistantLanguage(val label: String, val localeTag: String) {
+    HINGLISH("Hinglish (Hindi + English)", "hi-IN"),
+    HINDI("Hindi", "hi-IN"),
+    ENGLISH("English (India)", "en-IN")
+}
+
+/**
+ * Supported modular AI API provider presets.
+ */
+enum class AiProviderType(
+    val label: String,
+    val defaultEndpoint: String,
+    val defaultModel: String
+) {
+    OPENAI_COMPATIBLE(
+        label = "OpenAI",
+        defaultEndpoint = "https://api.openai.com/v1/chat/completions",
+        defaultModel = "gpt-4o-mini"
+    ),
+    GEMINI_COMPATIBLE(
+        label = "Gemini",
+        defaultEndpoint = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        defaultModel = "gemini-2.5-flash"
+    ),
+    GROQ(
+        label = "Groq",
+        defaultEndpoint = "https://api.groq.com/openai/v1/chat/completions",
+        defaultModel = "llama-3.3-70b-versatile"
+    ),
+    OPENROUTER(
+        label = "OpenRouter",
+        defaultEndpoint = "https://openrouter.ai/api/v1/chat/completions",
+        defaultModel = "openai/gpt-4o-mini"
+    ),
+    CUSTOM(
+        label = "Custom",
+        defaultEndpoint = "",
+        defaultModel = ""
+    )
+}
+
+/**
+ * Voice profile preference for Text-to-Speech.
+ */
+enum class VoicePreference(val label: String) {
+    FEMALE_HINDI("Female Hindi (Preferred)"),
+    SYSTEM_DEFAULT("System Default Voice")
+}
+
+/**
+ * Persistent user settings for RebyB Vokey.
+ */
+data class AssistantSettings(
+    val wakeWord: String = "Max",
+    val wakeWordSensitivity: Float = 0.65f,
+    val aiProvider: AiProviderType = AiProviderType.OPENAI_COMPATIBLE,
+    val aiEndpoint: String = AiProviderType.OPENAI_COMPATIBLE.defaultEndpoint,
+    val aiApiKey: String = "",
+    val aiModel: String = AiProviderType.OPENAI_COMPATIBLE.defaultModel,
+    val language: AssistantLanguage = AssistantLanguage.HINGLISH,
+    val voicePreference: VoicePreference = VoicePreference.FEMALE_HINDI,
+    val selectedTtsVoiceName: String = "",
+    val speechRate: Float = 1.0f,
+    val speechPitch: Float = 1.05f,
+    val conversationMode: ConversationMode = ConversationMode.CONTINUOUS,
+    val preferBluetoothAudio: Boolean = true,
+    val preferOfflineSpeech: Boolean = false
+)
+
+/**
+ * Current Bluetooth headset audio routing status.
+ * Separately tracks output (speaker) and input (microphone) availability.
+ */
+data class BluetoothStatus(
+    val isConnected: Boolean = false,
+    val deviceName: String? = null,
+    val hasBluetoothMic: Boolean = false,
+    val hasBluetoothSpeaker: Boolean = false,
+    val isCommunicationRouteActive: Boolean = false,
+    val profileLabel: String = "None"
+) {
+    val label: String
+        get() = when {
+            !isConnected -> "BT: Not Connected"
+            hasBluetoothMic && hasBluetoothSpeaker -> {
+                val name = deviceName?.takeIf { it.isNotBlank() } ?: "Headset"
+                "BT: $name (Mic+Audio)"
+            }
+            hasBluetoothSpeaker -> {
+                val name = deviceName?.takeIf { it.isNotBlank() } ?: "Audio"
+                "BT: $name (Audio Only)"
+            }
+            else -> "BT: Connected ($profileLabel)"
+        }
+}
+
+/**
+ * Current AI provider configuration status.
+ */
+data class AiConnectionStatus(
+    val isConfigured: Boolean,
+    val label: String
+)
+
+/**
+ * Speaker role for conversation history entries.
+ */
+enum class MessageRole {
+    USER,
+    ASSISTANT
+}
+
+/**
+ * Single turn in the conversation history.
+ */
+data class ConversationMessage(
+    val id: String,
+    val role: MessageRole,
+    val text: String,
+    val timestampMillis: Long
+)

@@ -1,0 +1,17 @@
+# Gradle & Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+*/build/
+*.iml
+.idea/
+captures/
+
+# Local environment / SDK / signing secrets
+local.properties
+*.jks
+*.keystore
+
+# Keep the exported deliverable APK tracked in repository root
+!RebyB-Vokey.apk

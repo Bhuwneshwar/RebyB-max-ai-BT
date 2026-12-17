@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "configurations": [
+    { "name": "Build debug APK", "type": "terminal", "command": "bash ./build.sh --offline" },
+    { "name": "Run unit tests", "type": "terminal", "command": "bash ./build.sh test --offline" },
+    { "name": "Build, install & open", "type": "terminal", "command": "bash ./build.sh --offline && adb install -r app/build/outputs/apk/debug/app-debug.apk && adb shell monkey -p com.rebyb.vokey -c android.intent.category.LAUNCHER 1 >/dev/null" },
+    { "name": "Install & open", "type": "terminal", "command": "adb install -r app/build/outputs/apk/debug/app-debug.apk && adb shell monkey -p com.rebyb.vokey -c android.intent.category.LAUNCHER 1 >/dev/null" },
+    { "name": "Install with Android's installer", "type": "terminal", "command": "termux-open app/build/outputs/apk/debug/app-debug.apk" },
+    { "name": "App log (logcat)", "type": "terminal", "command": "adb logcat --pid=$(adb shell pidof -s com.rebyb.vokey)" }
+  ]
+}

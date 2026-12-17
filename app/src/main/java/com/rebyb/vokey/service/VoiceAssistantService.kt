@@ -1,0 +1,793 @@
+package com.rebyb.vokey.service
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.rebyb.vokey.MainActivity
+import com.rebyb.vokey.R
+import com.rebyb.vokey.RebyBVokeyApp
+import com.rebyb.vokey.ai.AIClient
+import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.conversation.VoiceCommandClassifier
+import com.rebyb.vokey.conversation.VoiceControlAction
+import com.rebyb.vokey.speech.ActivationSoundPlayer
+import com.rebyb.vokey.speech.SpeechRecognizerManager
+import com.rebyb.vokey.speech.TextToSpeechManager
+import com.rebyb.vokey.speech.TtsVoiceOption
+import com.rebyb.vokey.ui.AssistantStatus
+import com.rebyb.vokey.ui.ConversationMode
+import com.rebyb.vokey.ui.MessageRole
+import com.rebyb.vokey.wakeword.WakeWordDetector
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/**
+ * Snapshot of live assistant runtime state emitted by VoiceAssistantService.
+ */
+data class VoiceServiceState(
+    val isServiceRunning: Boolean = false,
+    val status: AssistantStatus = AssistantStatus.SLEEPING,
+    val isWakeWordStandby: Boolean = false,
+    val isInActiveConversation: Boolean = false,
+    val partialTranscript: String = "",
+    val rmsLevel: Float = 0f,
+    val errorMessage: String? = null,
+    val isTtsSpeaking: Boolean = false,
+    val availableVoices: List<TtsVoiceOption> = emptyList(),
+    val activeVoiceLabel: String = "Initializing TTS..."
+)
+
+/**
+ * Microphone foreground service that manages offline wake-word detection,
+ * speech recognition, and TTS output while the screen is OFF.
+ * Must be started explicitly while the app is visible (Android 14+ rule).
+ */
+class VoiceAssistantService : Service() {
+
+    inner class LocalBinder : Binder() {
+        fun getService(): VoiceAssistantService = this@VoiceAssistantService
+    }
+
+    private val binder = LocalBinder()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private lateinit var app: RebyBVokeyApp
+    private lateinit var speechRecognizerManager: SpeechRecognizerManager
+    private lateinit var textToSpeechManager: TextToSpeechManager
+    private lateinit var wakeWordDetector: WakeWordDetector
+    private lateinit var notificationManager: NotificationManager
+    private val aiClient = AIClient()
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var aiJob: Job? = null
+    private var consecutiveSilenceTurns = 0
+
+    private val isForegroundStarted = MutableStateFlow(false)
+    private val isArmed = MutableStateFlow(false)
+    private val isInActiveConversation = MutableStateFlow(false)
+    private val isThinking = MutableStateFlow(false)
+    private val serviceError = MutableStateFlow<String?>(null)
+
+    private val _state = MutableStateFlow(VoiceServiceState())
+    val state: StateFlow<VoiceServiceState> = _state.asStateFlow()
+
+    override fun onCreate() {
+        super.onCreate()
+        app = application as RebyBVokeyApp
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        speechRecognizerManager = SpeechRecognizerManager(this)
+        textToSpeechManager = TextToSpeechManager(this, app.audioManagerController)
+        wakeWordDetector = WakeWordDetector()
+
+        ensureNotificationChannel()
+        observeEngineStates()
+        observeBluetoothRouting()
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopAssistantSession()
+                return START_NOT_STICKY
+            }
+
+            ACTION_TRIGGER_COMMAND -> {
+                if (promoteToForeground()) {
+                    triggerCommandNow()
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_START, null -> {
+                if (promoteToForeground()) {
+                    startAssistantSession()
+                }
+                return START_NOT_STICKY
+            }
+
+            else -> return START_NOT_STICKY
+        }
+    }
+
+    override fun onDestroy() {
+        isArmed.value = false
+        isInActiveConversation.value = false
+        isThinking.value = false
+        isForegroundStarted.value = false
+        mainHandler.removeCallbacksAndMessages(null)
+        aiJob?.cancel()
+        app.bluetoothAudioManager.setOnRoutingChangedListener(null)
+        app.bluetoothAudioManager.restoreNormalAudioRoute()
+        releaseWakeLock()
+        wakeWordDetector.release()
+        speechRecognizerManager.destroy()
+        textToSpeechManager.destroy()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    /**
+     * Speaks a sample Hindi phrase from Settings to test voice, rate, and pitch.
+     */
+    fun speakVoiceSample() {
+        val settings = app.settingsManager.settings.value
+        val useCommRoute = app.bluetoothAudioManager.activateAssistantAudioRoute(settings.preferBluetoothAudio)
+        textToSpeechManager.speak(
+            text = "Haan boss, main sun rahi hoon, boliye!",
+            settings = settings,
+            useCommunicationRoute = useCommRoute
+        )
+    }
+
+    /**
+     * Interrupts any ongoing TTS playback.
+     */
+    fun stopTts() {
+        textToSpeechManager.stop()
+    }
+
+    /**
+     * Refreshes installed TTS voices using current user settings.
+     */
+    fun refreshTtsVoices() {
+        textToSpeechManager.refreshVoices(app.settingsManager.settings.value)
+    }
+
+    /**
+     * Clears surfaced speech/service error messages.
+     */
+    fun clearError() {
+        serviceError.value = null
+        speechRecognizerManager.clearError()
+    }
+
+    /**
+     * Starts wake-word standby (if offline model is ready) or direct command listening.
+     */
+    fun startAssistantSession() {
+        if (!hasMicPermission()) {
+            serviceError.value = "Microphone permission granted nahi hai."
+            stopAssistantSession()
+            return
+        }
+
+        clearError()
+        acquireWakeLock()
+        consecutiveSilenceTurns = 0
+
+        val settings = app.settingsManager.settings.value
+        app.bluetoothAudioManager.activateAssistantAudioRoute(settings.preferBluetoothAudio)
+
+        val modelDir = app.wakeWordModelManager.getReadyModelDir()
+        if (modelDir != null) {
+            isArmed.value = true
+            isInActiveConversation.value = false
+            startWakeWordStandby()
+        } else {
+            isArmed.value = false
+            isInActiveConversation.value = settings.conversationMode == ConversationMode.CONTINUOUS
+            startCommandRecognition()
+        }
+    }
+
+    /**
+     * Interrupts wake-word/TTS and starts command speech recognition immediately.
+     */
+    fun triggerCommandNow() {
+        if (!hasMicPermission()) {
+            serviceError.value = "Microphone permission granted nahi hai."
+            return
+        }
+        clearError()
+        acquireWakeLock()
+        consecutiveSilenceTurns = 0
+        isInActiveConversation.value =
+            app.settingsManager.settings.value.conversationMode == ConversationMode.CONTINUOUS
+        startCommandRecognition()
+    }
+
+    /**
+     * Stops all audio capture/playback, releases wake lock, and leaves foreground mode.
+     */
+    fun stopAssistantSession() {
+        isArmed.value = false
+        isInActiveConversation.value = false
+        isThinking.value = false
+        consecutiveSilenceTurns = 0
+        mainHandler.removeCallbacksAndMessages(null)
+        aiJob?.cancel()
+        aiJob = null
+        wakeWordDetector.stop()
+        speechRecognizerManager.cancel()
+        textToSpeechManager.stop()
+        app.bluetoothAudioManager.restoreNormalAudioRoute()
+        releaseWakeLock()
+        isForegroundStarted.value = false
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun promoteToForeground(): Boolean {
+        if (!hasMicPermission()) {
+            serviceError.value = "Foreground microphone service start karne ke liye RECORD_AUDIO chahiye."
+            stopSelf()
+            return false
+        }
+
+        if (isForegroundStarted.value) return true
+
+        return try {
+            val notification = buildNotification(
+                title = "RebyB Vokey Active",
+                content = "Listening for \"${app.settingsManager.settings.value.wakeWord}\"..."
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                ServiceCompat.startForeground(
+                    this,
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isForegroundStarted.value = true
+            true
+        } catch (ex: Exception) {
+            serviceError.value = "Foreground service start nahi ho paya: ${ex.message ?: "restricted by Android"}"
+            isForegroundStarted.value = false
+            stopSelf()
+            false
+        }
+    }
+
+    private fun startWakeWordStandby() {
+        val modelDir = app.wakeWordModelManager.getReadyModelDir()
+        if (!isArmed.value || modelDir == null || !hasMicPermission()) return
+
+        val settings = app.settingsManager.settings.value
+        val useCommRoute = app.bluetoothAudioManager.activateAssistantAudioRoute(settings.preferBluetoothAudio)
+        val btMic = app.bluetoothAudioManager.preferredBluetoothMicDevice(settings.preferBluetoothAudio)
+
+        speechRecognizerManager.cancel()
+        isInActiveConversation.value = false
+        consecutiveSilenceTurns = 0
+        wakeWordDetector.start(
+            modelDir = modelDir,
+            wakeWord = settings.wakeWord,
+            sensitivity = settings.wakeWordSensitivity,
+            preferredInputDevice = btMic,
+            onWakeWordDetected = {
+                if (!isArmed.value) return@start
+                ActivationSoundPlayer.playChime()
+                val greeting = "Haan boss, main sun rahi hoon, boliye!"
+                app.conversationManager.addMessage(MessageRole.ASSISTANT, greeting)
+                val latestSettings = app.settingsManager.settings.value
+                isInActiveConversation.value =
+                    latestSettings.conversationMode == ConversationMode.CONTINUOUS
+                consecutiveSilenceTurns = 0
+                val activeComm = app.bluetoothAudioManager.activateAssistantAudioRoute(
+                    latestSettings.preferBluetoothAudio
+                )
+                textToSpeechManager.speak(
+                    text = greeting,
+                    settings = latestSettings,
+                    useCommunicationRoute = activeComm
+                ) {
+                    if (isArmed.value && isForegroundStarted.value) {
+                        startCommandRecognition()
+                    }
+                }
+            }
+        )
+    }
+
+    private fun startCommandRecognition() {
+        if (textToSpeechManager.isSpeaking.value) {
+            textToSpeechManager.stop()
+        }
+        aiJob?.cancel()
+        isThinking.value = false
+        wakeWordDetector.stop()
+
+        val currentSettings = app.settingsManager.settings.value
+        val useCommRoute = app.bluetoothAudioManager.activateAssistantAudioRoute(
+            currentSettings.preferBluetoothAudio
+        )
+        speechRecognizerManager.startListening(
+            language = currentSettings.language,
+            preferOffline = currentSettings.preferOfflineSpeech,
+            onFinalResult = { recognizedText ->
+                consecutiveSilenceTurns = 0
+                val historyBeforeTurn = app.conversationManager.messages.value
+                app.conversationManager.addMessage(MessageRole.USER, recognizedText)
+
+                when (VoiceCommandClassifier.classifyControlAction(recognizedText)) {
+                    VoiceControlAction.STOP_SERVICE -> {
+                        isArmed.value = false
+                        isInActiveConversation.value = false
+                        val bye = "Theek hai boss, listening band kar rahi hoon."
+                        app.conversationManager.addMessage(MessageRole.ASSISTANT, bye)
+                        textToSpeechManager.speak(bye, currentSettings, useCommRoute) {
+                            stopAssistantSession()
+                        }
+                        return@startListening
+                    }
+
+                    VoiceControlAction.SLEEP_TO_STANDBY -> {
+                        isInActiveConversation.value = false
+                        val hasWakeModel = app.wakeWordModelManager.getReadyModelDir() != null
+                        if (isArmed.value && hasWakeModel) {
+                            val standbyMsg = "Theek hai boss, standby mode mein ja rahi hoon. Zaroorat ho toh ${currentSettings.wakeWord} boliyega."
+                            app.conversationManager.addMessage(MessageRole.ASSISTANT, standbyMsg)
+                            textToSpeechManager.speak(standbyMsg, currentSettings, useCommRoute) {
+                                if (isArmed.value && isForegroundStarted.value) {
+                                    startWakeWordStandby()
+                                }
+                            }
+                        } else {
+                            isArmed.value = false
+                            val bye = "Theek hai boss, main sleep mode mein ja rahi hoon."
+                            app.conversationManager.addMessage(MessageRole.ASSISTANT, bye)
+                            textToSpeechManager.speak(bye, currentSettings, useCommRoute) {
+                                stopAssistantSession()
+                            }
+                        }
+                        return@startListening
+                    }
+
+                    VoiceControlAction.NONE -> Unit
+                }
+
+                processAiTurn(
+                    userText = recognizedText,
+                    historySnapshot = historyBeforeTurn,
+                    settings = app.settingsManager.settings.value,
+                    useCommRoute = useCommRoute
+                )
+            },
+            onError = { errorCode, _ ->
+                if (!isForegroundStarted.value) return@startListening
+                val latestSettings = app.settingsManager.settings.value
+                val isPermissionError = errorCode == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                val isSilenceError = errorCode == SpeechRecognizer.ERROR_NO_MATCH ||
+                    errorCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+
+                if (isPermissionError) {
+                    stopAssistantSession()
+                    return@startListening
+                }
+
+                if (isInActiveConversation.value &&
+                    latestSettings.conversationMode == ConversationMode.CONTINUOUS &&
+                    isSilenceError
+                ) {
+                    consecutiveSilenceTurns++
+                    if (consecutiveSilenceTurns < MAX_SILENCE_RETRIES) {
+                        speechRecognizerManager.clearError()
+                        mainHandler.postDelayed({
+                            if (isForegroundStarted.value && isInActiveConversation.value) {
+                                startCommandRecognition()
+                            }
+                        }, 350L)
+                        return@startListening
+                    }
+                }
+
+                // Exit active conversation back to wake-word standby (if ready) or stop
+                isInActiveConversation.value = false
+                consecutiveSilenceTurns = 0
+                if (isArmed.value && app.wakeWordModelManager.getReadyModelDir() != null) {
+                    mainHandler.postDelayed({
+                        if (isArmed.value && isForegroundStarted.value) {
+                            startWakeWordStandby()
+                        }
+                    }, 450L)
+                } else {
+                    stopAssistantSession()
+                }
+            }
+        )
+    }
+
+    private fun processAiTurn(
+        userText: String,
+        historySnapshot: List<com.rebyb.vokey.ui.ConversationMessage>,
+        settings: com.rebyb.vokey.ui.AssistantSettings,
+        useCommRoute: Boolean
+    ) {
+        aiJob?.cancel()
+        isThinking.value = true
+
+        val onReplyFinished: () -> Unit = {
+            if (isForegroundStarted.value) {
+                val latestSettings = app.settingsManager.settings.value
+                if (isInActiveConversation.value &&
+                    latestSettings.conversationMode == ConversationMode.CONTINUOUS
+                ) {
+                    mainHandler.postDelayed({
+                        if (isForegroundStarted.value && isInActiveConversation.value) {
+                            startCommandRecognition()
+                        }
+                    }, 280L)
+                } else {
+                    isInActiveConversation.value = false
+                    if (isArmed.value && app.wakeWordModelManager.getReadyModelDir() != null) {
+                        startWakeWordStandby()
+                    } else {
+                        stopAssistantSession()
+                    }
+                }
+            }
+        }
+
+        aiJob = serviceScope.launch {
+            val sentenceBuffer = StringBuilder()
+            val bufferLock = Any()
+            var queuedAnySentence = false
+
+            val result = aiClient.generateReply(
+                settings = settings,
+                history = historySnapshot,
+                userInput = userText
+            ) { chunk ->
+                val readySentence = synchronized(bufferLock) {
+                    sentenceBuffer.append(chunk)
+                    extractReadySentenceLocked(sentenceBuffer)
+                }
+                if (readySentence != null) {
+                    val mode = if (!queuedAnySentence) {
+                        queuedAnySentence = true
+                        TextToSpeech.QUEUE_FLUSH
+                    } else {
+                        TextToSpeech.QUEUE_ADD
+                    }
+                    textToSpeechManager.speak(
+                        text = readySentence,
+                        settings = settings,
+                        useCommunicationRoute = useCommRoute,
+                        queueMode = mode
+                    )
+                }
+            }
+
+            isThinking.value = false
+
+            when (result) {
+                is AIResult.Success -> {
+                    val cleanReply = result.text.trim()
+                    app.conversationManager.addMessage(MessageRole.ASSISTANT, cleanReply)
+                    val trailing = synchronized(bufferLock) {
+                        sentenceBuffer.toString().trim().also { sentenceBuffer.clear() }
+                    }
+                    if (trailing.isNotEmpty()) {
+                        val mode = if (!queuedAnySentence) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                        textToSpeechManager.speak(
+                            text = trailing,
+                            settings = settings,
+                            useCommunicationRoute = useCommRoute,
+                            queueMode = mode,
+                            onDone = onReplyFinished
+                        )
+                    } else if (queuedAnySentence) {
+                        textToSpeechManager.enqueueCompletionMarker(onReplyFinished)
+                    } else {
+                        onReplyFinished()
+                    }
+                }
+
+                is AIResult.Failure -> {
+                    serviceError.value = result.userMessage
+                    app.conversationManager.addMessage(MessageRole.ASSISTANT, result.userMessage)
+                    textToSpeechManager.speak(
+                        text = result.userMessage,
+                        settings = settings,
+                        useCommunicationRoute = useCommRoute,
+                        queueMode = TextToSpeech.QUEUE_FLUSH,
+                        onDone = onReplyFinished
+                    )
+                }
+            }
+        }
+    }
+
+    private fun extractReadySentenceLocked(buffer: StringBuilder): String? {
+        if (buffer.length < 18) return null
+        val terminators = charArrayOf('.', '!', '?', '\u0964', '\n')
+        val idx = buffer.indexOfAny(terminators)
+        if (idx < 0 || idx < 10) return null
+        val sentence = buffer.substring(0, idx + 1).trim()
+        buffer.delete(0, idx + 1)
+        return sentence.takeIf { it.isNotBlank() }
+    }
+
+    private fun observeBluetoothRouting() {
+        app.bluetoothAudioManager.setOnRoutingChangedListener {
+            mainHandler.post {
+                val settings = app.settingsManager.settings.value
+                if (isForegroundStarted.value && isArmed.value && _state.value.isWakeWordStandby) {
+                    app.bluetoothAudioManager.activateAssistantAudioRoute(settings.preferBluetoothAudio)
+                    startWakeWordStandby()
+                } else if (!isForegroundStarted.value) {
+                    app.bluetoothAudioManager.restoreNormalAudioRoute()
+                }
+            }
+        }
+    }
+
+    private fun observeEngineStates() {
+        serviceScope.launch {
+            combine(
+                isForegroundStarted,
+                isArmed,
+                isInActiveConversation,
+                isThinking,
+                speechRecognizerManager.isListening,
+                wakeWordDetector.isListening,
+                textToSpeechManager.isSpeaking
+            ) { values ->
+                val fgRunning = values[0]
+                val armed = values[1]
+                val inConversation = values[2]
+                val thinking = values[3]
+                val speechListening = values[4]
+                val wakeListening = values[5]
+                val speaking = values[6]
+                EngineFlags(fgRunning, armed, inConversation, thinking, speechListening, wakeListening, speaking)
+            }.collect { flags ->
+                val status = when {
+                    flags.thinking -> AssistantStatus.THINKING
+                    flags.speaking -> AssistantStatus.SPEAKING
+                    flags.speechListening || flags.wakeListening || flags.armed || flags.inConversation ->
+                        AssistantStatus.LISTENING
+                    else -> AssistantStatus.SLEEPING
+                }
+                val standby = flags.wakeListening && !flags.speechListening && !flags.speaking && !flags.thinking
+                updateState(
+                    status = status,
+                    isServiceRunning = flags.fgRunning,
+                    isWakeWordStandby = standby,
+                    isInActiveConversation = flags.inConversation,
+                    isTtsSpeaking = flags.speaking
+                )
+                if (flags.fgRunning) {
+                    updateNotificationForStatus(status, standby, flags.inConversation)
+                }
+            }
+        }
+
+        serviceScope.launch {
+            speechRecognizerManager.partialTranscript.collect { partial ->
+                _state.value = _state.value.copy(partialTranscript = partial)
+            }
+        }
+
+        serviceScope.launch {
+            combine(
+                speechRecognizerManager.isListening,
+                speechRecognizerManager.rmsLevel,
+                wakeWordDetector.rmsLevel
+            ) { speechActive, speechRms, wakeRms ->
+                if (speechActive) speechRms else wakeRms
+            }.collect { rms ->
+                _state.value = _state.value.copy(rmsLevel = rms)
+            }
+        }
+
+        serviceScope.launch {
+            combine(
+                serviceError,
+                speechRecognizerManager.lastError,
+                wakeWordDetector.lastError,
+                textToSpeechManager.lastError
+            ) { svcErr, speechErr, wakeErr, ttsErr ->
+                svcErr ?: speechErr ?: wakeErr ?: ttsErr
+            }.collect { err ->
+                _state.value = _state.value.copy(errorMessage = err)
+            }
+        }
+
+        serviceScope.launch {
+            combine(
+                textToSpeechManager.availableVoices,
+                textToSpeechManager.activeVoiceLabel
+            ) { voices, activeLabel ->
+                voices to activeLabel
+            }.collect { (voices, activeLabel) ->
+                _state.value = _state.value.copy(
+                    availableVoices = voices,
+                    activeVoiceLabel = activeLabel
+                )
+            }
+        }
+    }
+
+    private fun updateState(
+        status: AssistantStatus,
+        isServiceRunning: Boolean,
+        isWakeWordStandby: Boolean,
+        isInActiveConversation: Boolean,
+        isTtsSpeaking: Boolean
+    ) {
+        _state.value = _state.value.copy(
+            isServiceRunning = isServiceRunning,
+            status = status,
+            isWakeWordStandby = isWakeWordStandby,
+            isInActiveConversation = isInActiveConversation,
+            isTtsSpeaking = isTtsSpeaking
+        )
+    }
+
+    private fun updateNotificationForStatus(
+        status: AssistantStatus,
+        standby: Boolean,
+        inConversation: Boolean
+    ) {
+        val wakeWord = app.settingsManager.settings.value.wakeWord
+        val (title, content) = when {
+            standby -> "RebyB Vokey • Standby" to "Screen OFF ready: say \"$wakeWord\""
+            status == AssistantStatus.LISTENING && inConversation ->
+                "RebyB Vokey • Continuous Chat" to "Boliye Boss (say \"Vokey sleep\" to end)"
+            status == AssistantStatus.LISTENING -> "RebyB Vokey • Listening" to "Sun rahi hoon, boliye Boss..."
+            status == AssistantStatus.SPEAKING -> "RebyB Vokey • Speaking" to "Jawaab bol rahi hoon..."
+            status == AssistantStatus.THINKING -> "RebyB Vokey • Thinking" to "Soch rahi hoon..."
+            else -> "RebyB Vokey Active" to "Voice assistant active"
+        }
+        notificationManager.notify(NOTIFICATION_ID, buildNotification(title, content))
+    }
+
+    private fun buildNotification(title: String, content: String): Notification {
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = Intent(this, VoiceAssistantService::class.java).apply {
+            action = ACTION_STOP
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(content)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openPending)
+            .addAction(0, "Stop Listening", stopPending)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
+    private fun ensureNotificationChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "RebyB Vokey Microphone Service",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Shows when RebyB Vokey is listening in foreground/screen-off mode."
+            setShowBadge(false)
+        }
+        notificationManager.createNotificationChannel(channel)
+    }
+
+    private fun acquireWakeLock() {
+        val current = wakeLock
+        if (current != null && current.isHeld) return
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
+            setReferenceCounted(false)
+        }
+        // Hold partial wake lock with a bounded 30-minute safety timeout while active
+        runCatching { lock.acquire(30 * 60 * 1000L) }
+        wakeLock = lock
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        wakeLock = null
+        runCatching {
+            if (lock.isHeld) {
+                lock.release()
+            }
+        }
+    }
+
+    private fun hasMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private data class EngineFlags(
+        val fgRunning: Boolean,
+        val armed: Boolean,
+        val inConversation: Boolean,
+        val thinking: Boolean,
+        val speechListening: Boolean,
+        val wakeListening: Boolean,
+        val speaking: Boolean
+    )
+
+    companion object {
+        private const val CHANNEL_ID = "rebyb_vokey_mic_channel"
+        private const val NOTIFICATION_ID = 1001
+        private const val WAKE_LOCK_TAG = "RebyBVokey:MicWakeLock"
+        private const val MAX_SILENCE_RETRIES = 2
+
+        const val ACTION_START = "com.rebyb.vokey.action.START"
+        const val ACTION_STOP = "com.rebyb.vokey.action.STOP"
+        const val ACTION_TRIGGER_COMMAND = "com.rebyb.vokey.action.TRIGGER_COMMAND"
+
+        fun startIntent(context: Context): Intent =
+            Intent(context, VoiceAssistantService::class.java).apply { action = ACTION_START }
+
+        fun stopIntent(context: Context): Intent =
+            Intent(context, VoiceAssistantService::class.java).apply { action = ACTION_STOP }
+
+        fun triggerCommandIntent(context: Context): Intent =
+            Intent(context, VoiceAssistantService::class.java).apply { action = ACTION_TRIGGER_COMMAND }
+    }
+}

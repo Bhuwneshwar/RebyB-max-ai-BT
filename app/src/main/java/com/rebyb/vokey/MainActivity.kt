@@ -1,0 +1,376 @@
+package com.rebyb.vokey
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import com.rebyb.vokey.ai.AIClient
+import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.service.VoiceAssistantService
+import com.rebyb.vokey.service.VoiceServiceState
+import com.rebyb.vokey.ui.AssistantScreen
+import com.rebyb.vokey.ui.SettingsScreen
+import com.rebyb.vokey.ui.theme.RebyBVokeyTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+private enum class AppDestination {
+    ASSISTANT,
+    SETTINGS
+}
+
+/**
+ * Main entry point hosting RebyB Vokey's Assistant and Settings screens,
+ * runtime permissions (Mic, Notifications, Bluetooth Connect), and Service binding.
+ */
+class MainActivity : ComponentActivity() {
+
+    private val app: RebyBVokeyApp
+        get() = application as RebyBVokeyApp
+
+    private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val aiClient = AIClient()
+    private val hasMicPermissionFlow = MutableStateFlow(false)
+    private val hasBtPermissionFlow = MutableStateFlow(false)
+    private val serviceStateFlow = MutableStateFlow(VoiceServiceState())
+
+    private var boundService: VoiceAssistantService? = null
+    private var serviceStateJob: Job? = null
+    private var isBound = false
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val localBinder = binder as? VoiceAssistantService.LocalBinder ?: return
+            val service = localBinder.getService()
+            boundService = service
+            serviceStateJob?.cancel()
+            serviceStateJob = uiScope.launch {
+                service.state.collect { state ->
+                    serviceStateFlow.value = state
+                }
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            serviceStateJob?.cancel()
+            serviceStateJob = null
+            boundService = null
+            serviceStateFlow.value = VoiceServiceState()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        hasMicPermissionFlow.value = checkMicPermission()
+        hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+
+        setContent {
+            RebyBVokeyTheme {
+                val settings by app.settingsManager.settings.collectAsState()
+                val messages by app.conversationManager.messages.collectAsState()
+                val wakeWordModelState by app.wakeWordModelManager.state.collectAsState()
+                val bluetoothStatus by app.bluetoothAudioManager.status.collectAsState()
+                val serviceState by serviceStateFlow.collectAsState()
+                val hasMicPermission by hasMicPermissionFlow.collectAsState()
+                val hasBtPermission by hasBtPermissionFlow.collectAsState()
+
+                var destination by remember { mutableStateOf(AppDestination.ASSISTANT) }
+                var askedOptionalPermissions by remember { mutableStateOf(false) }
+                var isTestingAi by remember { mutableStateOf(false) }
+                var aiTestResult by remember { mutableStateOf<String?>(null) }
+
+                val aiStatus = remember(settings) {
+                    app.settingsManager.getAiConnectionStatus(settings)
+                }
+
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) { results ->
+                    val micGranted = results[Manifest.permission.RECORD_AUDIO] ?: checkMicPermission()
+                    hasMicPermissionFlow.value = micGranted
+                    val btGranted = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+                    hasBtPermissionFlow.value = btGranted
+                    app.bluetoothAudioManager.refreshStatus()
+
+                    if (micGranted && destination == AppDestination.ASSISTANT) {
+                        boundService?.clearError()
+                        startVoiceForegroundService()
+                    }
+                }
+
+                val btOnlyPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasBtPermissionFlow.value = granted
+                    app.bluetoothAudioManager.refreshStatus()
+                }
+
+                val zipPickerLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        app.wakeWordModelManager.importModelFromZipUri(uri)
+                    }
+                }
+
+                BackHandler(enabled = destination == AppDestination.SETTINGS) {
+                    app.bluetoothAudioManager.refreshStatus()
+                    destination = AppDestination.ASSISTANT
+                }
+
+                when (destination) {
+                    AppDestination.ASSISTANT -> {
+                        AssistantScreen(
+                            status = serviceState.status,
+                            isWakeWordStandby = serviceState.isWakeWordStandby,
+                            isInActiveConversation = serviceState.isInActiveConversation,
+                            isForegroundServiceActive = serviceState.isServiceRunning,
+                            wakeWordModelState = wakeWordModelState,
+                            settings = settings,
+                            bluetoothStatus = bluetoothStatus,
+                            aiStatus = aiStatus,
+                            messages = messages,
+                            hasMicPermission = hasMicPermission,
+                            partialTranscript = serviceState.partialTranscript,
+                            speechError = serviceState.errorMessage,
+                            rmsLevel = serviceState.rmsLevel,
+                            onStartListening = {
+                                app.bluetoothAudioManager.refreshStatus()
+                                val granted = checkMicPermission()
+                                hasMicPermissionFlow.value = granted
+                                val missingOptional = missingOptionalRuntimePermissions()
+                                if (granted) {
+                                    if (missingOptional.isNotEmpty() && !askedOptionalPermissions) {
+                                        askedOptionalPermissions = true
+                                        permissionLauncher.launch(missingOptional.toTypedArray())
+                                    } else {
+                                        startVoiceForegroundService()
+                                    }
+                                } else {
+                                    permissionLauncher.launch(requiredStartPermissions())
+                                }
+                            },
+                            onStopListening = {
+                                stopVoiceForegroundService()
+                            },
+                            onTriggerCommandNow = {
+                                if (checkMicPermission()) {
+                                    ContextCompat.startForegroundService(
+                                        this@MainActivity,
+                                        VoiceAssistantService.triggerCommandIntent(this@MainActivity)
+                                    )
+                                } else {
+                                    permissionLauncher.launch(requiredStartPermissions())
+                                }
+                            },
+                            onDownloadWakeModel = {
+                                app.wakeWordModelManager.downloadDefaultModel()
+                            },
+                            onImportWakeModelZip = {
+                                zipPickerLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                            },
+                            onRequestMicPermission = {
+                                permissionLauncher.launch(requiredStartPermissions())
+                            },
+                            onOpenAppSettings = {
+                                openAppPermissionSettings()
+                            },
+                            onDismissError = {
+                                boundService?.clearError()
+                            },
+                            onClearHistory = {
+                                app.conversationManager.clearHistory()
+                            },
+                            onOpenSettings = {
+                                boundService?.refreshTtsVoices()
+                                app.wakeWordModelManager.refreshState()
+                                app.bluetoothAudioManager.refreshStatus()
+                                destination = AppDestination.SETTINGS
+                            }
+                        )
+                    }
+
+                    AppDestination.SETTINGS -> {
+                        SettingsScreen(
+                            settings = settings,
+                            bluetoothStatus = bluetoothStatus,
+                            hasBluetoothConnectPermission = hasBtPermission,
+                            wakeWordModelState = wakeWordModelState,
+                            availableVoices = serviceState.availableVoices,
+                            activeVoiceLabel = serviceState.activeVoiceLabel,
+                            isTtsSpeaking = serviceState.isTtsSpeaking,
+                            isTestingAi = isTestingAi,
+                            aiTestResult = aiTestResult,
+                            onUpdateSettings = app.settingsManager::updateSettings,
+                            onSelectAiProvider = app.settingsManager::selectAiProvider,
+                            onTestAiConnection = {
+                                if (!isTestingAi) {
+                                    isTestingAi = true
+                                    aiTestResult = null
+                                    uiScope.launch {
+                                        val res = aiClient.testConnection(app.settingsManager.settings.value)
+                                        aiTestResult = when (res) {
+                                            is AIResult.Success -> "Connected ✓: ${res.text}"
+                                            is AIResult.Failure -> res.userMessage
+                                        }
+                                        isTestingAi = false
+                                    }
+                                }
+                            },
+                            onRequestBluetoothPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    btOnlyPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                }
+                            },
+                            onDownloadWakeModel = {
+                                app.wakeWordModelManager.downloadDefaultModel()
+                            },
+                            onImportWakeModelZip = {
+                                zipPickerLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                            },
+                            onDeleteWakeModel = {
+                                stopVoiceForegroundService()
+                                app.wakeWordModelManager.deleteModel()
+                            },
+                            onTestTtsVoice = {
+                                boundService?.speakVoiceSample()
+                            },
+                            onStopTtsVoice = {
+                                boundService?.stopTts()
+                            },
+                            onBack = {
+                                app.bluetoothAudioManager.refreshStatus()
+                                hasMicPermissionFlow.value = checkMicPermission()
+                                hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+                                destination = AppDestination.ASSISTANT
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val bindIntent = Intent(this, VoiceAssistantService::class.java)
+        isBound = bindService(bindIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val granted = checkMicPermission()
+        hasMicPermissionFlow.value = granted
+        hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+        app.bluetoothAudioManager.refreshStatus()
+        if (granted) {
+            boundService?.clearError()
+        }
+    }
+
+    override fun onStop() {
+        if (isBound) {
+            serviceStateJob?.cancel()
+            serviceStateJob = null
+            unbindService(serviceConnection)
+            isBound = false
+            boundService = null
+        }
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        uiScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun startVoiceForegroundService() {
+        ContextCompat.startForegroundService(this, VoiceAssistantService.startIntent(this))
+    }
+
+    private fun stopVoiceForegroundService() {
+        val service = boundService
+        if (service != null) {
+            service.stopAssistantSession()
+        } else {
+            startService(VoiceAssistantService.stopIntent(this))
+        }
+    }
+
+    private fun requiredStartPermissions(): Array<String> {
+        val list = mutableListOf(Manifest.permission.RECORD_AUDIO)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !app.bluetoothAudioManager.hasBluetoothConnectPermission()
+        ) {
+            list.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return list.toTypedArray()
+    }
+
+    private fun missingOptionalRuntimePermissions(): List<String> {
+        val list = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            !app.bluetoothAudioManager.hasBluetoothConnectPermission()
+        ) {
+            list.add(Manifest.permission.BLUETOOTH_CONNECT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission()) {
+            list.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return list
+    }
+
+    private fun checkMicPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    private fun openAppPermissionSettings() {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+        }
+        runCatching { startActivity(intent) }
+    }
+}
