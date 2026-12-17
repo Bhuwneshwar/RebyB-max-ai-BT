@@ -15,6 +15,9 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
 
     <queries>
+        <package android:name="com.arlosoft.macrodroid" />
+        <package android:name="com.arlosoft.macrodroid.helper" />
+        <package android:name="net.dinglisch.android.taskertm" />
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

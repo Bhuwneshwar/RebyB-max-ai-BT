@@ -92,6 +92,8 @@ fun ToolGroupsScreen(
     if (activeEditor != null) {
         GroupEditorView(
             initialGroup = activeEditor,
+            testBanner = testBanner,
+            onDismissBanner = { testBanner = null },
             onSave = { saved ->
                 onSaveGroup(saved)
                 editingGroup = null
@@ -370,6 +372,8 @@ fun ToolGroupsScreen(
 @Composable
 private fun GroupEditorView(
     initialGroup: IntentToolGroup,
+    testBanner: String?,
+    onDismissBanner: () -> Unit,
     onSave: (IntentToolGroup) -> Unit,
     onTestTool: (IntentToolGroup, IntentToolItem) -> Unit,
     onCancel: () -> Unit
@@ -436,6 +440,25 @@ private fun GroupEditorView(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+
+        if (!testBanner.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onDismissBanner),
+                shape = RoundedCornerShape(12.dp),
+                color = VokeySuccess.copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, VokeySuccess.copy(alpha = 0.5f))
+            ) {
+                Text(
+                    text = testBanner,
+                    color = VokeyTextPrimary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
 
         Column(
             modifier = Modifier

@@ -276,18 +276,19 @@ class AndroidAIToolExecutor(
         if (cleanAction.isEmpty()) {
             return JSONObject().put("ok", false).put("message", "action_name required").toString()
         }
-        val intent = Intent(ACTION_AI_TOOL_BROADCAST).apply {
+        val baseIntent = Intent(ACTION_AI_TOOL_BROADCAST).apply {
             putExtra("action_name", cleanAction)
             putExtra("parameter", parameter.trim())
             putExtra("timestamp", System.currentTimeMillis())
             addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
         }
-        appContext.sendBroadcast(intent)
+        val targeted = dispatchBroadcastToAutomationApps(baseIntent, explicitPackage = "")
         return JSONObject()
             .put("ok", true)
             .put("broadcast_action", ACTION_AI_TOOL_BROADCAST)
             .put("action_name", cleanAction)
             .put("parameter", parameter.trim())
+            .put("targeted_packages", JSONArray(targeted))
             .toString()
     }
 
@@ -365,8 +366,7 @@ class AndroidAIToolExecutor(
         val parsedObj = when {
             rawObj != null -> rawObj
             args.has("params_json") -> {
-                val rawVal = args.opt("params_json")
-                when (rawVal) {
+                when (val rawVal = args.opt("params_json")) {
                     is JSONObject -> rawVal
                     is String -> runCatching {
                         if (rawVal.isBlank()) JSONObject() else JSONObject(rawVal)
@@ -395,31 +395,63 @@ class AndroidAIToolExecutor(
         val paramsJsonObj = JSONObject()
         params.forEach { (k, v) -> paramsJsonObj.put(k, v) }
 
-        val intent = Intent(action).apply {
+        val baseIntent = Intent(action).apply {
             putExtra("group_name", group.name)
             putExtra("tool_name", tool.name)
             putExtra("params_json", paramsJsonObj.toString())
             putExtra("timestamp", System.currentTimeMillis())
             params.forEach { (k, v) -> putExtra(k, v) }
-            if (group.targetPackage.isNotBlank()) {
-                setPackage(group.targetPackage.trim())
-            }
             addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
         }
-        appContext.sendBroadcast(intent)
+        val targeted = dispatchBroadcastToAutomationApps(baseIntent, group.targetPackage.trim())
 
         return JSONObject()
             .put("ok", true)
             .put("group_name", group.name)
             .put("tool_name", tool.name)
             .put("broadcast_action", action)
+            .put("targeted_packages", JSONArray(targeted))
             .put("sent_params", paramsJsonObj)
             .toString()
     }
 
+    /**
+     * Android 14/15+ restricts implicit broadcasts for background receivers.
+     * Sends explicit package-targeted broadcasts to installed automation apps
+     * (MacroDroid / Tasker) in addition to a general broadcast when no specific target is set.
+     */
+    private fun dispatchBroadcastToAutomationApps(
+        baseIntent: Intent,
+        explicitPackage: String
+    ): List<String> {
+        if (explicitPackage.isNotBlank()) {
+            val targetedIntent = Intent(baseIntent).setPackage(explicitPackage)
+            appContext.sendBroadcast(targetedIntent)
+            return listOf(explicitPackage)
+        }
+
+        val sentPackages = mutableListOf<String>()
+        val pm = appContext.packageManager
+        KNOWN_AUTOMATION_PACKAGES.forEach { pkg ->
+            val installed = runCatching { pm.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+            if (installed) {
+                val explicitIntent = Intent(baseIntent).setPackage(pkg)
+                appContext.sendBroadcast(explicitIntent)
+                sentPackages.add(pkg)
+            }
+        }
+        // Fallback implicit broadcast for any other dynamically-registered receiver
+        appContext.sendBroadcast(Intent(baseIntent))
+        return sentPackages
+    }
+
     companion object {
         const val ACTION_AI_TOOL_BROADCAST = "com.rebyb.vokey.ACTION_AI_TOOL"
-        private const val EMPTY_OBJECT_SCHEMA = """{"type":"object","properties":{}}"""
+        private const val EMPTY_OBJECT_SCHEMA = ""
+        private val KNOWN_AUTOMATION_PACKAGES = listOf(
+            "com.arlosoft.macrodroid",
+            "net.dinglisch.android.taskertm"
+        )
 
         const val TOOL_GET_DATETIME = "get_current_datetime"
         const val TOOL_GET_DEVICE_STATUS = "get_device_status"

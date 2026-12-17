@@ -325,7 +325,9 @@ class OpenAICompatibleProvider : AIProvider {
                     put("function", JSONObject().apply {
                         put("name", tool.name)
                         put("description", tool.description)
-                        put("parameters", JSONObject(tool.parametersJsonString))
+                        if (tool.parametersJsonString.isNotBlank()) {
+                            put("parameters", JSONObject(tool.parametersJsonString))
+                        }
                     })
                 })
             }
@@ -394,7 +396,9 @@ class GeminiNativeProvider : AIProvider {
                                 put(JSONObject().apply {
                                     put("name", tool.name)
                                     put("description", tool.description)
-                                    put("parameters", JSONObject(tool.parametersJsonString))
+                                    if (tool.parametersJsonString.isNotBlank()) {
+                                        put("parameters", JSONObject(tool.parametersJsonString))
+                                    }
                                 })
                             }
                         })
