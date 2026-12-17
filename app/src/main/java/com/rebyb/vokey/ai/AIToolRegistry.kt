@@ -41,7 +41,8 @@ class AndroidAIToolExecutor(
     context: Context,
     private val memoryManager: MemoryManager,
     private val bluetoothAudioManager: BluetoothAudioManager,
-    private val contactsHelper: ContactsHelper
+    private val contactsHelper: ContactsHelper,
+    private val toolGroupManager: ToolGroupManager
 ) : AIToolExecutor {
 
     private val appContext = context.applicationContext
@@ -122,6 +123,28 @@ class AndroidAIToolExecutor(
                     )
                 )
             }
+
+            if (settings.enableCustomToolGroups) {
+                val activeGroups = toolGroupManager.groups.value.filter { it.enabled && it.tools.isNotEmpty() }
+                activeGroups.forEach { group ->
+                    add(
+                        AIToolSchema(
+                            name = group.name,
+                            description = "[Tool Group] ${group.description}. Call this first to inspect available tools and required/optional parameters.",
+                            parametersJsonString = EMPTY_OBJECT_SCHEMA
+                        )
+                    )
+                }
+                if (activeGroups.isNotEmpty()) {
+                    add(
+                        AIToolSchema(
+                            name = TOOL_EXECUTE_GROUP_TOOL,
+                            description = "Execute a tool belonging to a discovered Tool Group and send its Android broadcast Intent to MacroDroid/Tasker.",
+                            parametersJsonString = """{"type":"object","properties":{"group_name":{"type":"string","description":"Tool Group name, e.g. messageTools"},"tool_name":{"type":"string","description":"Tool name inside the group, e.g. sendWhatsAppMessage"},"params_json":{"type":"string","description":"JSON object string of parameter key-value pairs, e.g. {\"recipient\":\"Suraj\",\"message\":\"Hello\"}"}},"required":["group_name","tool_name","params_json"]}"""
+                        )
+                    )
+                }
+            }
         }
     }
 
@@ -145,8 +168,31 @@ class AndroidAIToolExecutor(
                 phoneNumber = args.optString("phone_number", ""),
                 contactName = args.optString("contact_name", "")
             )
-            else -> JSONObject().put("error", "Unknown tool: $name").toString()
+            TOOL_EXECUTE_GROUP_TOOL -> executeGroupTool(args)
+            else -> {
+                val matchedGroup = toolGroupManager.findEnabledGroupByName(name)
+                if (matchedGroup != null) {
+                    toolGroupManager.buildGroupSchemaPayload(matchedGroup)
+                } else {
+                    JSONObject().put("error", "Unknown tool: $name").toString()
+                }
+            }
         }
+    }
+
+    /**
+     * Fires a test broadcast for a custom Intent tool from the UI using sample parameter values.
+     */
+    fun sendTestMacroBroadcast(group: IntentToolGroup, tool: IntentToolItem): String {
+        val sampleParams = linkedMapOf<String, String>()
+        tool.params.forEach { param ->
+            sampleParams[param.name] = when (param.type) {
+                ToolParamType.BOOLEAN -> "true"
+                ToolParamType.NUMBER -> "1"
+                ToolParamType.STRING -> "test_${param.name}"
+            }
+        }
+        return sendMacroToolBroadcast(group, tool, sampleParams)
     }
 
     private fun executeGetDateTime(): String {
@@ -283,6 +329,94 @@ class AndroidAIToolExecutor(
             .toString()
     }
 
+    private fun executeGroupTool(args: JSONObject): String {
+        val groupName = args.optString("group_name", "").trim()
+        val toolName = args.optString("tool_name", "").trim()
+
+        val group = toolGroupManager.findEnabledGroupByName(groupName)
+            ?: return JSONObject()
+                .put("ok", false)
+                .put("error", "Enabled tool group '$groupName' not found.")
+                .toString()
+
+        val tool = group.tools.firstOrNull { it.name.equals(toolName, ignoreCase = true) }
+            ?: return JSONObject()
+                .put("ok", false)
+                .put("error", "Tool '$toolName' not found in group '${group.name}'.")
+                .toString()
+
+        val providedParams = extractParamsMap(args)
+        val missingRequired = ToolGroupValidator.findMissingRequiredParams(tool, providedParams)
+        if (missingRequired.isNotEmpty()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("missing_required_params", JSONArray(missingRequired))
+                .put("error", "Missing required parameter(s): ${missingRequired.joinToString(", ")}. Ask Boss for them.")
+                .toString()
+        }
+
+        val cleanParams = ToolGroupValidator.normalizeProvidedParams(tool, providedParams)
+        return sendMacroToolBroadcast(group, tool, cleanParams)
+    }
+
+    private fun extractParamsMap(args: JSONObject): Map<String, String> {
+        val result = linkedMapOf<String, String>()
+        val rawObj = args.optJSONObject("params")
+        val parsedObj = when {
+            rawObj != null -> rawObj
+            args.has("params_json") -> {
+                val rawVal = args.opt("params_json")
+                when (rawVal) {
+                    is JSONObject -> rawVal
+                    is String -> runCatching {
+                        if (rawVal.isBlank()) JSONObject() else JSONObject(rawVal)
+                    }.getOrNull()
+                    else -> null
+                }
+            }
+            else -> null
+        }
+
+        parsedObj?.keys()?.forEach { key ->
+            val value = parsedObj.opt(key)
+            if (value != null && value != JSONObject.NULL) {
+                result[key] = value.toString()
+            }
+        }
+        return result
+    }
+
+    private fun sendMacroToolBroadcast(
+        group: IntentToolGroup,
+        tool: IntentToolItem,
+        params: Map<String, String>
+    ): String {
+        val action = group.broadcastAction.trim().ifEmpty { ToolGroupManager.DEFAULT_MACRO_BROADCAST_ACTION }
+        val paramsJsonObj = JSONObject()
+        params.forEach { (k, v) -> paramsJsonObj.put(k, v) }
+
+        val intent = Intent(action).apply {
+            putExtra("group_name", group.name)
+            putExtra("tool_name", tool.name)
+            putExtra("params_json", paramsJsonObj.toString())
+            putExtra("timestamp", System.currentTimeMillis())
+            params.forEach { (k, v) -> putExtra(k, v) }
+            if (group.targetPackage.isNotBlank()) {
+                setPackage(group.targetPackage.trim())
+            }
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+        }
+        appContext.sendBroadcast(intent)
+
+        return JSONObject()
+            .put("ok", true)
+            .put("group_name", group.name)
+            .put("tool_name", tool.name)
+            .put("broadcast_action", action)
+            .put("sent_params", paramsJsonObj)
+            .toString()
+    }
+
     companion object {
         const val ACTION_AI_TOOL_BROADCAST = "com.rebyb.vokey.ACTION_AI_TOOL"
         private const val EMPTY_OBJECT_SCHEMA = """{"type":"object","properties":{}}"""
@@ -295,5 +429,6 @@ class AndroidAIToolExecutor(
         const val TOOL_TRIGGER_AUTOMATION = "trigger_automation"
         const val TOOL_SEARCH_CONTACT = "search_contact"
         const val TOOL_CALL_PHONE_NUMBER = "call_phone_number"
+        const val TOOL_EXECUTE_GROUP_TOOL = "execute_group_tool"
     }
 }

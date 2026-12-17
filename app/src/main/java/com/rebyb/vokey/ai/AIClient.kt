@@ -257,7 +257,7 @@ class AIClient(
 
     companion object {
         private const val MAX_RETRIES = 2
-        private const val MAX_TOOL_ROUNDS = 3
+        private const val MAX_TOOL_ROUNDS = 6
         private const val INITIAL_RETRY_DELAY_MS = 650L
     }
 }

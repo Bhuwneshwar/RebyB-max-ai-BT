@@ -86,6 +86,7 @@ fun SettingsScreen(
     bluetoothStatus: BluetoothStatus,
     hasBluetoothConnectPermission: Boolean,
     hasCallingPermissions: Boolean,
+    toolGroupCount: Int,
     wakeWordModelState: WakeWordModelState,
     availableVoices: List<TtsVoiceOption>,
     activeVoiceLabel: String,
@@ -94,6 +95,7 @@ fun SettingsScreen(
     aiTestResult: String?,
     onUpdateSettings: ((AssistantSettings) -> AssistantSettings) -> Unit,
     onSelectAiProvider: (AiProviderType) -> Unit,
+    onOpenToolGroups: () -> Unit,
     onAddMemory: (String) -> Unit,
     onRemoveMemory: (String) -> Unit,
     onClearMemories: () -> Unit,
@@ -512,6 +514,25 @@ fun SettingsScreen(
                         ) {
                             Text("Grant Contacts & Phone Permissions")
                         }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsToggleRow(
+                        title = "Intent Tool Groups (Macro MCP)",
+                        subtitle = "Custom MacroDroid tool groups ($toolGroupCount configured). Group call par child tools discover hokar broadcast hote hain.",
+                        checked = settings.enableCustomToolGroups,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableCustomToolGroups = checked) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onOpenToolGroups,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Manage Intent Tool Groups ($toolGroupCount)")
                     }
                 }
             }

@@ -29,6 +29,7 @@ import com.rebyb.vokey.service.VoiceAssistantService
 import com.rebyb.vokey.service.VoiceServiceState
 import com.rebyb.vokey.ui.AssistantScreen
 import com.rebyb.vokey.ui.SettingsScreen
+import com.rebyb.vokey.ui.ToolGroupsScreen
 import com.rebyb.vokey.ui.theme.RebyBVokeyTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -40,7 +41,8 @@ import kotlinx.coroutines.launch
 
 private enum class AppDestination {
     ASSISTANT,
-    SETTINGS
+    SETTINGS,
+    TOOL_GROUPS
 }
 
 /**
@@ -103,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 val settings by app.settingsManager.settings.collectAsState()
                 val messages by app.conversationManager.messages.collectAsState()
                 val memories by app.memoryManager.memories.collectAsState()
+                val toolGroups by app.toolGroupManager.groups.collectAsState()
                 val wakeWordModelState by app.wakeWordModelManager.state.collectAsState()
                 val bluetoothStatus by app.bluetoothAudioManager.status.collectAsState()
                 val serviceState by serviceStateFlow.collectAsState()
@@ -164,9 +167,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                BackHandler(enabled = destination == AppDestination.SETTINGS) {
-                    app.bluetoothAudioManager.refreshStatus()
-                    destination = AppDestination.ASSISTANT
+                BackHandler(enabled = destination != AppDestination.ASSISTANT) {
+                    when (destination) {
+                        AppDestination.TOOL_GROUPS -> destination = AppDestination.SETTINGS
+                        AppDestination.SETTINGS -> {
+                            app.bluetoothAudioManager.refreshStatus()
+                            destination = AppDestination.ASSISTANT
+                        }
+                        AppDestination.ASSISTANT -> Unit
+                    }
                 }
 
                 when (destination) {
@@ -254,6 +263,7 @@ class MainActivity : ComponentActivity() {
                             bluetoothStatus = bluetoothStatus,
                             hasBluetoothConnectPermission = hasBtPermission,
                             hasCallingPermissions = hasCallingPermissions,
+                            toolGroupCount = toolGroups.size,
                             wakeWordModelState = wakeWordModelState,
                             availableVoices = serviceState.availableVoices,
                             activeVoiceLabel = serviceState.activeVoiceLabel,
@@ -262,6 +272,9 @@ class MainActivity : ComponentActivity() {
                             aiTestResult = aiTestResult,
                             onUpdateSettings = app.settingsManager::updateSettings,
                             onSelectAiProvider = app.settingsManager::selectAiProvider,
+                            onOpenToolGroups = {
+                                destination = AppDestination.TOOL_GROUPS
+                            },
                             onAddMemory = { fact -> app.memoryManager.addMemory(fact) },
                             onRemoveMemory = { id -> app.memoryManager.removeMemory(id) },
                             onClearMemories = { app.memoryManager.clearAll() },
@@ -316,6 +329,26 @@ class MainActivity : ComponentActivity() {
                                 hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
                                 hasCallingPermissionsFlow.value = checkCallingPermissions()
                                 destination = AppDestination.ASSISTANT
+                            }
+                        )
+                    }
+
+                    AppDestination.TOOL_GROUPS -> {
+                        ToolGroupsScreen(
+                            groups = toolGroups,
+                            onSaveGroup = { group -> app.toolGroupManager.saveGroup(group) },
+                            onToggleGroupEnabled = { id, enabled ->
+                                app.toolGroupManager.setGroupEnabled(id, enabled)
+                            },
+                            onDeleteGroup = { id -> app.toolGroupManager.deleteGroup(id) },
+                            onAddSampleMessageTools = {
+                                app.toolGroupManager.addSampleMessageToolsIfMissing()
+                            },
+                            onTestToolBroadcast = { group, tool ->
+                                app.aiToolExecutor.sendTestMacroBroadcast(group, tool)
+                            },
+                            onBack = {
+                                destination = AppDestination.SETTINGS
                             }
                         )
                     }
