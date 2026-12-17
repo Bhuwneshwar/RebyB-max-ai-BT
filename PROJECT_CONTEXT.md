@@ -1,0 +1,122 @@
+# RebyB Vokey — Project & App Context Summary
+
+> **Quick Reference for Developers & AI Agents**
+> This document captures the complete architecture, runtime lifecycle, modules, dependencies, Termux build pipeline, and verified state of **RebyB Vokey** (`com.rebyb.vokey`).
+
+---
+
+## 1. Project Identity & Repository
+- **App Name**: `RebyB Vokey`
+- **Package / Application ID**: `com.rebyb.vokey`
+- **Version**: `1.0.0` (`versionCode = 1`)
+- **SDK Targets**: `minSdk = 26` (Android 8.0), `compileSdk = 36`, `targetSdk = 36`
+- **GitHub Repository**: `https://github.com/Bhuwneshwar/RebyB-max-ai-BT` (branch `main`, public)
+- **Deliverable APK**: `RebyB-Vokey.apk` (root copy of verified `app/build/outputs/apk/debug/app-debug.apk`, `21 MB`, `arm64-v8a`)
+
+---
+
+## 2. Tech Stack & Verified Versions
+Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
+- **Gradle Wrapper**: `9.9.0-bin` (`gradle/wrapper/gradle-wrapper.properties`)
+- **Android Gradle Plugin (AGP)**: `9.5.1` (uses AGP 9 built-in Kotlin compilation; do not apply `org.jetbrains.kotlin.android` in `:app`)
+- **Kotlin**: `2.4.21` (`org.jetbrains.kotlin.plugin.compose`)
+- **Java Toolchain**: OpenJDK 21 in Ubuntu proot; `compileOptions` `VERSION_17`
+- **UI**: Jetpack Compose Material 3 (`androidx.compose:compose-bom:2025.02.00`, `androidx.activity:activity-compose:1.10.1`, `material-icons-core`)
+- **Core / Lifecycle**: `androidx.core:core-ktx:1.15.0`, `androidx.lifecycle:lifecycle-runtime-ktx:2.8.7`
+- **Offline Wake-Word Engine**: `com.alphacephei:vosk-android:0.3.75@aar` + `net.java.dev.jna:jna:5.18.1@aar`
+- **AI HTTP & JSON**: Built-in `java.net.HttpURLConnection` (SSE streaming + JSON fallback) & `org.json`
+- **Testing**: `junit:junit:4.13.2`
+
+---
+
+## 3. End-to-End Runtime Architecture
+
+### High-Level Pipeline
+1. **App Launch (`RebyBVokeyApp` + `MainActivity`)**:
+   - `RebyBVokeyApp` initializes application-scoped singletons:
+     - `SettingsManager` (`SharedPreferences` `"rebyb_vokey_settings"`)
+     - `ConversationManager` (`SharedPreferences` `"rebyb_vokey_history"`)
+     - `WakeWordModelManager` (`filesDir/models/wakeword`)
+     - `AudioManagerController`
+     - `BluetoothAudioManager` (starts device topology monitoring immediately)
+   - `MainActivity` binds to `VoiceAssistantService` via `LocalBinder` (`BIND_AUTO_CREATE`) to display live `VoiceServiceState` without starting the microphone until user action.
+2. **Start Listening (Foreground Service)**:
+   - User taps **Start Listening** while `MainActivity` is visible (required by Android 14+ microphone foreground service restrictions).
+   - `MainActivity` checks/requests `RECORD_AUDIO` (and optional `BLUETOOTH_CONNECT` on API 31+ / `POST_NOTIFICATIONS` on API 33+), then calls `ContextCompat.startForegroundService(..., VoiceAssistantService.startIntent(context))`.
+   - `VoiceAssistantService` promotes itself via `ServiceCompat.startForeground(..., FOREGROUND_SERVICE_TYPE_MICROPHONE)`, acquires a bounded `PowerManager.PARTIAL_WAKE_LOCK` (30-min safety timeout), activates Bluetooth communication audio routing if preferred & available, and enters standby or direct command capture.
+3. **Wake-Word Standby (`WakeWordDetector`)**:
+   - Captures 16 kHz mono 16-bit PCM via `AudioRecord` (using `preferredBluetoothMicDevice` when a Bluetooth mic is connected).
+   - Feeds frames to `org.vosk.Recognizer(model, 16000f, grammarJson)` restricted to the configured wake word (`["max", "hey max", "ok max", "hello max", "[unk]"]`) with sensitivity-mapped RMS energy gate and partial/final matching.
+   - Completely local/offline; zero continuous audio is sent to any server.
+   - On detection: `AudioRecord` stops and releases cleanly *before* notifying Main thread, preventing mic conflicts with `SpeechRecognizer`.
+4. **Activation & Speech Capture (`ActivationSoundPlayer` → `TextToSpeechManager` → `SpeechRecognizerManager`)**:
+   - Plays a short `ToneGenerator` chime.
+   - Speaks `"Haan boss, main sun rahi hoon, boliye!"` using preferred female Hindi (`hi-IN`) TTS voice and Bluetooth/phone audio routing.
+   - On TTS completion, `SpeechRecognizerManager` starts listening (`hi-IN` / `en-IN` / Hinglish hints, optional Android 12+ on-device recognizer).
+5. **AI Processing & Streamed Voice Reply (`AIClient` + `AIProvider`)**:
+   - `VoiceCommandClassifier` first checks local voice-control intents:
+     - `"Stop listening"` / `"listening band karo"` → stops service (`SLEEPING`).
+     - `"Vokey sleep"` / `"Goodbye"` → exits active chat to wake-word standby (or stops if no model).
+   - Otherwise, `VoiceAssistantService` sets `AssistantStatus.THINKING` and calls `AIClient.generateReply(...)` with the RebyB Vokey Hindi/Hinglish Boss system prompt + last 14 turns from `ConversationManager`.
+   - `OpenAICompatibleProvider` streams SSE tokens (`"stream": true`); `VoiceAssistantService` splits complete sentences and queues them onto `TextToSpeechManager` (`QUEUE_FLUSH` then `QUEUE_ADD`), finishing with `enqueueCompletionMarker` (`playSilentUtterance`) so `onReplyFinished` runs only after all speech finishes.
+6. **Conversation Mode Loop**:
+   - **Continuous Mode**: After TTS finishes speaking the reply, `VoiceAssistantService` waits `280ms` and restarts `SpeechRecognizerManager` without requiring `"Max"` again (returns to wake-word standby after 2 consecutive silence timeouts or `"Vokey sleep"` / `"Goodbye"`).
+   - **Single Command Mode**: Returns immediately to wake-word standby after one question + reply.
+
+---
+
+## 4. Module Inventory (`app/src/main/java/com/rebyb/vokey/`)
+
+| File | Responsibility |
+| --- | --- |
+| `RebyBVokeyApp.kt` | Application singleton container for managers and Bluetooth monitoring. |
+| `MainActivity.kt` | Compose UI host, permission launchers, service binding, AI connection test trigger. |
+| `service/VoiceAssistantService.kt` | Foreground `microphone` service, notification + Stop action, `PARTIAL_WAKE_LOCK`, full voice/AI/TTS/standby state machine. |
+| `wakeword/WakeWordModelManager.kt` | Downloads (`vosk-model-small-en-in-0.4.zip`, ~36 MB) or imports ZIP into `filesDir/models/wakeword` with Zip-Slip protection & validation (`am/final.mdl`, `conf/mfcc.conf`). |
+| `wakeword/WakeWordDetector.kt` | `AudioRecord` + Vosk grammar keyword spotter, RMS metering, sensitivity mapping, deadlock-free stop & mic release. |
+| `speech/SpeechRecognizerManager.kt` | Main-Looper `SpeechRecognizer` wrapper (standard + Android 12+ `createOnDeviceSpeechRecognizer`), live partial transcripts, RMS level, Hinglish error mapping. |
+| `speech/TextToSpeechManager.kt` | `TextToSpeech` wrapper with female `hi-IN` scoring, rate/pitch control, `AudioManagerController` focus, `enqueueCompletionMarker`, immediate `stop()` interruption. |
+| `speech/ActivationSoundPlayer.kt` | Non-blocking `ToneGenerator` chime on wake-word detection. |
+| `audio/BluetoothAudioManager.kt` | Separately inspects `GET_DEVICES_INPUTS` and `GET_DEVICES_OUTPUTS` (never assumes output implies mic); routes HFP/SCO & LE Audio via `setCommunicationDevice` (API 31+) or SCO fallback; auto-switches on connect/disconnect; restores `MODE_NORMAL`. |
+| `audio/AudioManagerController.kt` | Selects `USAGE_VOICE_COMMUNICATION` vs `USAGE_ASSISTANT` `AudioAttributes` and manages `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`. |
+| `ai/AIProvider.kt` | `OpenAICompatibleProvider` (OpenAI, Gemini OpenAI-compat, Groq, OpenRouter, custom SSE/JSON) and `GeminiNativeProvider` (`:generateContent`), with 15s/35s timeouts and HTTP status mapping. |
+| `ai/AIClient.kt` | Provider router, RebyB Vokey personality prompt, 14-turn history assembly, 2-retry transient backoff, and `testConnection()`. |
+| `conversation/ConversationManager.kt` | Persists up to 100 chat turns as JSON in `SharedPreferences`. |
+| `conversation/VoiceCommandClassifier.kt` | Classifies `"Vokey sleep"`, `"Goodbye"`, and `"Stop listening"` phrases. |
+| `settings/SettingsManager.kt` | `StateFlow<AssistantSettings>` persisted in `MODE_PRIVATE` `SharedPreferences` (API keys stored locally only, never hardcoded). |
+| `ui/AssistantModels.kt` | Data models and enums (`AssistantStatus`, `ConversationMode`, `AssistantLanguage`, `AiProviderType`, `VoicePreference`, `BluetoothStatus`, `AssistantSettings`, `ConversationMessage`). |
+| `ui/AssistantScreen.kt` | Dark UI main screen: branding, BT & AI pills, `MicOrbAnimation`, Start/Stop buttons, wake-word model downloader card, permission/error banners, history list. |
+| `ui/SettingsScreen.kt` | Dark Settings screen: wake word & sensitivity, Vosk model manager, AI provider/endpoint/model/key + Test Connection, language/voice/rate/pitch + Test Hindi Voice, conversation mode, Bluetooth status/permission, Battery Optimization status & shortcut. |
+| `ui/components/MicOrbAnimation.kt` | Custom Compose `Canvas` animated microphone orb reactive to status and RMS level. |
+| `ui/theme/Theme.kt` | Dark Material 3 color scheme (`RebyBVokeyTheme`). |
+
+---
+
+## 5. Manifest Permissions & Android Platform Constraints
+Declared in `app/src/main/AndroidManifest.xml`:
+- `RECORD_AUDIO`, `INTERNET`, `WAKE_LOCK`, `MODIFY_AUDIO_SETTINGS`
+- `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` (with `android:foregroundServiceType="microphone"` on `VoiceAssistantService`)
+- `POST_NOTIFICATIONS` (Android 13+)
+- `BLUETOOTH`, `BLUETOOTH_ADMIN` (`maxSdkVersion="30"`), `BLUETOOTH_CONNECT` (Android 12+)
+- `<queries>` for `android.speech.RecognitionService` and `android.intent.action.TTS_SERVICE`
+
+**Platform Constraints**:
+- System hardware-DSP `VoiceInteractionService` / `AlwaysOnHotwordDetector` is restricted to privileged/pre-installed system apps; third-party apps must start their microphone foreground service while visible and recommend disabling Android Battery Optimization (**Unrestricted**).
+- `A2DP`-only Bluetooth headsets have speaker output without a Bluetooth microphone; `BluetoothAudioManager` detects this and keeps phone mic input active without forcing broken SCO routing.
+
+---
+
+## 6. Termux Build & Test Pipeline
+- **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
+- **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
+- **Commands**:
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` + `VoiceCommandClassifierTest`: 5/5 passing)
+  - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
+  - `bash ./build.sh release --offline` → builds & verifies release APK
+- **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
+
+---
+
+## 7. Current Status & Planned Next Work
+- **Completed**: All 10 initial build phases (UI, SpeechRecognizer, Female Hindi TTS, Offline Vosk Wake-Word `"Max"`, Screen-Off Microphone Foreground Service, Bluetooth HFP/BLE/A2DP routing, Modular Streaming AI Client, Continuous & Single-Command Modes, Unit Tests, Verified `RebyB-Vokey.apk`).
+- **Pending / Discussed Next Feature** *(not yet implemented)*: Tasker/MacroDroid event plugin & Android broadcast intent triggers upon wake-word/command events.

@@ -2,6 +2,8 @@
 
 RebyB Vokey is a native Kotlin + Jetpack Compose Android AI voice assistant built directly on-device in Termux (`proot-distro` Ubuntu + Android SDK).
 
+> For full architecture, module inventory, threading/lifecycle notes, and platform constraints, see [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
+
 ## Key Features
 - **Local Offline Wake-Word Detection**: Uses `AudioRecord` + **Vosk** (`vosk-android:0.3.75`) grammar spotting for `"Max"` (configurable in Settings) without streaming continuous microphone audio to external servers.
 - **Screen-Off Microphone Foreground Service**: `VoiceAssistantService` runs with `FOREGROUND_SERVICE_MICROPHONE`, persistent notification controls, and bounded `PARTIAL_WAKE_LOCK` after the user starts listening while the app is visible.
