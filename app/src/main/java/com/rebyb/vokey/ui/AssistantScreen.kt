@@ -80,6 +80,7 @@ fun AssistantScreen(
     aiStatus: AiConnectionStatus,
     messages: List<ConversationMessage>,
     hasMicPermission: Boolean,
+    hasNotificationPermission: Boolean,
     partialTranscript: String,
     speechError: String?,
     rmsLevel: Float,
@@ -89,6 +90,7 @@ fun AssistantScreen(
     onDownloadWakeModel: () -> Unit,
     onImportWakeModelZip: () -> Unit,
     onRequestMicPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onDismissError: () -> Unit,
     onClearHistory: () -> Unit,
@@ -327,6 +329,41 @@ fun AssistantScreen(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text("Allow Mic", fontSize = 12.sp)
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+
+        if (!hasNotificationPermission) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = VokeyWarning.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, VokeyWarning.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Background mein service active rakhne aur status notification dikhane ke liye Notification permission allow karein.",
+                        color = VokeyTextPrimary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onRequestNotificationPermission,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, VokeyWarning),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyWarning),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("Allow", fontSize = 12.sp)
                     }
                 }
             }

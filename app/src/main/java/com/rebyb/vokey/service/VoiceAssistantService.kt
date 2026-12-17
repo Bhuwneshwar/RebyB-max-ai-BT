@@ -89,6 +89,8 @@ class VoiceAssistantService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var aiJob: Job? = null
     private var consecutiveSilenceTurns = 0
+    @Volatile
+    private var releaseMicAfterCurrentSpeech = false
 
     private val isForegroundStarted = MutableStateFlow(false)
     private val isArmed = MutableStateFlow(false)
@@ -110,6 +112,9 @@ class VoiceAssistantService : Service() {
             memoryManager = app.memoryManager,
             toolExecutor = app.aiToolExecutor
         )
+        app.aiToolExecutor.setOnCallInitiatedListener {
+            releaseMicAfterCurrentSpeech = true
+        }
 
         ensureNotificationChannel()
         observeEngineStates()
@@ -151,6 +156,7 @@ class VoiceAssistantService : Service() {
         mainHandler.removeCallbacksAndMessages(null)
         aiJob?.cancel()
         app.bluetoothAudioManager.setOnRoutingChangedListener(null)
+        app.aiToolExecutor.setOnCallInitiatedListener(null)
         app.bluetoothAudioManager.restoreNormalAudioRoute()
         releaseWakeLock()
         wakeWordDetector.release()
@@ -248,6 +254,7 @@ class VoiceAssistantService : Service() {
         isInActiveConversation.value = false
         isThinking.value = false
         consecutiveSilenceTurns = 0
+        releaseMicAfterCurrentSpeech = false
         mainHandler.removeCallbacksAndMessages(null)
         aiJob?.cancel()
         aiJob = null
@@ -452,9 +459,13 @@ class VoiceAssistantService : Service() {
     ) {
         aiJob?.cancel()
         isThinking.value = true
+        releaseMicAfterCurrentSpeech = false
 
         val onReplyFinished: () -> Unit = {
-            if (isForegroundStarted.value) {
+            if (releaseMicAfterCurrentSpeech) {
+                releaseMicAfterCurrentSpeech = false
+                stopAssistantSession()
+            } else if (isForegroundStarted.value) {
                 val latestSettings = app.settingsManager.settings.value
                 if (isInActiveConversation.value &&
                     latestSettings.conversationMode == ConversationMode.CONTINUOUS
@@ -720,10 +731,12 @@ class VoiceAssistantService : Service() {
             .setContentTitle(title)
             .setContentText(content)
             .setOngoing(true)
+            .setSilent(true)
             .setOnlyAlertOnce(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openPending)
             .addAction(0, "Stop Listening", stopPending)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
     }
@@ -731,10 +744,12 @@ class VoiceAssistantService : Service() {
     private fun ensureNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "RebyB Vokey Microphone Service",
-            NotificationManager.IMPORTANCE_LOW
+            "RebyB Vokey Active Listening",
+            NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Shows when RebyB Vokey is listening in foreground/screen-off mode."
+            description = "Keeps RebyB Vokey running in the background while listening."
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
         }
         notificationManager.createNotificationChannel(channel)
@@ -780,7 +795,7 @@ class VoiceAssistantService : Service() {
     )
 
     companion object {
-        private const val CHANNEL_ID = "rebyb_vokey_mic_channel"
+        private const val CHANNEL_ID = "rebyb_vokey_mic_channel_v2"
         private const val NOTIFICATION_ID = 1001
         private const val WAKE_LOCK_TAG = "RebyBVokey:MicWakeLock"
         private const val MAX_SILENCE_RETRIES = 2

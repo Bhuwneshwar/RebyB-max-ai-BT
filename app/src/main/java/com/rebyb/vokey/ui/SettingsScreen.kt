@@ -85,6 +85,7 @@ fun SettingsScreen(
     memories: List<MemoryEntry>,
     bluetoothStatus: BluetoothStatus,
     hasBluetoothConnectPermission: Boolean,
+    hasCallingPermissions: Boolean,
     wakeWordModelState: WakeWordModelState,
     availableVoices: List<TtsVoiceOption>,
     activeVoiceLabel: String,
@@ -98,6 +99,7 @@ fun SettingsScreen(
     onClearMemories: () -> Unit,
     onTestAiConnection: () -> Unit,
     onRequestBluetoothPermission: () -> Unit,
+    onRequestCallingPermissions: () -> Unit,
     onDownloadWakeModel: () -> Unit,
     onImportWakeModelZip: () -> Unit,
     onDeleteWakeModel: () -> Unit,
@@ -487,6 +489,30 @@ fun SettingsScreen(
                             onUpdateSettings { it.copy(enableAutomationTool = checked) }
                         }
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Contacts & Voice Calling Tools",
+                        subtitle = "Filtered contact search (max 5 matches, no full-book dump) + direct call.",
+                        checked = settings.enableCallingTools,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableCallingTools = checked) }
+                            if (checked && !hasCallingPermissions) {
+                                onRequestCallingPermissions()
+                            }
+                        }
+                    )
+                    if (settings.enableCallingTools && !hasCallingPermissions) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onRequestCallingPermissions,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Grant Contacts & Phone Permissions")
+                        }
+                    }
                 }
             }
 

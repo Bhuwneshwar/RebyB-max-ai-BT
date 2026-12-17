@@ -82,7 +82,8 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `ai/AIProvider.kt` | `OpenAICompatibleProvider` (SSE + tool_calls streaming) and `GeminiNativeProvider` (`:generateContent` + functionDeclarations/functionCall), with 15s/35s timeouts and HTTP status mapping. |
 | `ai/AIClient.kt` | Provider router, custom system prompt + long-term memory injection, tool-calling execution loop (with HTTP 400 fallback), configurable temperature/context turns, 2-retry transient backoff, and `testConnection()`. |
 | `ai/MemoryManager.kt` | Persistent long-term user facts (`SharedPreferences` `"rebyb_vokey_memory"`, max 50 items) injected into AI system prompt and manageable via UI or AI tools. |
-| `ai/AIToolRegistry.kt` | `AndroidAIToolExecutor`: on-device tools (`get_current_datetime`, `get_device_status`, `open_app`, `remember_fact`, `forget_fact`, `trigger_automation` broadcasting `com.rebyb.vokey.ACTION_AI_TOOL`). |
+| `ai/AIToolRegistry.kt` | `AndroidAIToolExecutor`: on-device tools (`get_current_datetime`, `get_device_status`, `open_app`, `remember_fact`, `forget_fact`, `trigger_automation` broadcasting `com.rebyb.vokey.ACTION_AI_TOOL`, `search_contact`, `call_phone_number`). |
+| `ai/ContactsHelper.kt` | Filtered `ContactsContract` lookup (SQL `LIKE` + Devanagari transliteration/phonetic fallback, max 5 results) and `TelecomManager.placeCall` / `ACTION_CALL` / `ACTION_DIAL` outgoing call placement. |
 | `conversation/ConversationManager.kt` | Persists up to 100 chat turns as JSON in `SharedPreferences`. |
 | `conversation/VoiceCommandClassifier.kt` | Classifies `"Vokey sleep"`, `"Goodbye"`, and `"Stop listening"` phrases. |
 | `settings/SettingsManager.kt` | `StateFlow<AssistantSettings>` persisted in `MODE_PRIVATE` `SharedPreferences` (API keys stored locally only, never hardcoded). |
@@ -120,5 +121,5 @@ Declared in `app/src/main/AndroidManifest.xml`:
 ---
 
 ## 7. Current Status & Planned Next Work
-- **Completed**: All 10 initial build phases + AI Config Functions (Custom System Prompt, Temperature, Context Turns, Persistent AI Long-Term Memory, and OpenAI/Gemini Function-Calling Tools including `get_current_datetime`, `get_device_status`, `open_app`, `remember_fact`, `forget_fact`, and `trigger_automation` broadcast).
+- **Completed**: All 10 initial build phases + AI Config Functions (Custom System Prompt, Temperature, Context Turns, Persistent AI Long-Term Memory, Function-Calling Tools including `search_contact` & `call_phone_number` with mic handoff, and immediate silent `IMPORTANCE_DEFAULT` Foreground Notification).
 - **Pending / Discussed Next Feature** *(not yet implemented)*: Tasker/MacroDroid event plugin & Android broadcast intent triggers upon wake-word/command events.

@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import com.rebyb.vokey.audio.BluetoothAudioManager
 import com.rebyb.vokey.ui.AssistantSettings
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -39,10 +40,16 @@ interface AIToolExecutor {
 class AndroidAIToolExecutor(
     context: Context,
     private val memoryManager: MemoryManager,
-    private val bluetoothAudioManager: BluetoothAudioManager
+    private val bluetoothAudioManager: BluetoothAudioManager,
+    private val contactsHelper: ContactsHelper
 ) : AIToolExecutor {
 
     private val appContext = context.applicationContext
+    private var onCallInitiatedListener: (() -> Unit)? = null
+
+    fun setOnCallInitiatedListener(listener: (() -> Unit)?) {
+        onCallInitiatedListener = listener
+    }
 
     override fun availableTools(settings: AssistantSettings): List<AIToolSchema> {
         if (!settings.enableAiTools) return emptyList()
@@ -98,6 +105,23 @@ class AndroidAIToolExecutor(
                     )
                 )
             }
+
+            if (settings.enableCallingTools) {
+                add(
+                    AIToolSchema(
+                        name = TOOL_SEARCH_CONTACT,
+                        description = "Search the phone's contacts by name (filtered query returning max 5 matches). Always call this first before calling someone by name. If multiple matches return, ask Boss which one to call.",
+                        parametersJsonString = """{"type":"object","properties":{"name_query":{"type":"string","description":"Contact name to search, e.g. Suraj"}},"required":["name_query"]}"""
+                    )
+                )
+                add(
+                    AIToolSchema(
+                        name = TOOL_CALL_PHONE_NUMBER,
+                        description = "Place a phone call to a specific phone number obtained from search_contact or provided directly by Boss.",
+                        parametersJsonString = """{"type":"object","properties":{"phone_number":{"type":"string","description":"Phone number to dial"},"contact_name":{"type":"string","description":"Display name of the contact being called"}},"required":["phone_number"]}"""
+                    )
+                )
+            }
         }
     }
 
@@ -115,6 +139,11 @@ class AndroidAIToolExecutor(
             TOOL_TRIGGER_AUTOMATION -> executeTriggerAutomation(
                 actionName = args.optString("action_name", ""),
                 parameter = args.optString("parameter", "")
+            )
+            TOOL_SEARCH_CONTACT -> executeSearchContact(args.optString("name_query", ""))
+            TOOL_CALL_PHONE_NUMBER -> executeCallPhoneNumber(
+                phoneNumber = args.optString("phone_number", ""),
+                contactName = args.optString("contact_name", "")
             )
             else -> JSONObject().put("error", "Unknown tool: $name").toString()
         }
@@ -216,6 +245,44 @@ class AndroidAIToolExecutor(
             .toString()
     }
 
+    private fun executeSearchContact(nameQuery: String): String {
+        return when (val result = contactsHelper.searchContacts(nameQuery, maxResults = 5)) {
+            is ContactSearchResult.PermissionMissing -> JSONObject()
+                .put("ok", false)
+                .put("error", "READ_CONTACTS permission is not granted yet. Ask Boss to grant Contacts permission in Settings.")
+                .toString()
+
+            is ContactSearchResult.Matches -> {
+                val arr = JSONArray()
+                result.items.forEach { contact ->
+                    arr.put(
+                        JSONObject()
+                            .put("name", contact.name)
+                            .put("number", contact.phoneNumber)
+                            .put("type", contact.phoneType)
+                    )
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("count", result.items.size)
+                    .put("matches", arr)
+                    .toString()
+            }
+        }
+    }
+
+    private fun executeCallPhoneNumber(phoneNumber: String, contactName: String): String {
+        val attempt = contactsHelper.placeCall(phoneNumber, contactName)
+        if (attempt.ok) {
+            onCallInitiatedListener?.invoke()
+        }
+        return JSONObject()
+            .put("ok", attempt.ok)
+            .put("mode", attempt.mode)
+            .put("message", attempt.message)
+            .toString()
+    }
+
     companion object {
         const val ACTION_AI_TOOL_BROADCAST = "com.rebyb.vokey.ACTION_AI_TOOL"
         private const val EMPTY_OBJECT_SCHEMA = """{"type":"object","properties":{}}"""
@@ -226,5 +293,7 @@ class AndroidAIToolExecutor(
         const val TOOL_REMEMBER_FACT = "remember_fact"
         const val TOOL_FORGET_FACT = "forget_fact"
         const val TOOL_TRIGGER_AUTOMATION = "trigger_automation"
+        const val TOOL_SEARCH_CONTACT = "search_contact"
+        const val TOOL_CALL_PHONE_NUMBER = "call_phone_number"
     }
 }

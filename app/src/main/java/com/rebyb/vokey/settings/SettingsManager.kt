@@ -116,6 +116,7 @@ class SettingsManager(context: Context) {
             enableDeviceTools = prefs.getBoolean(KEY_ENABLE_DEVICE_TOOLS, true),
             enableMemoryTools = prefs.getBoolean(KEY_ENABLE_MEMORY_TOOLS, true),
             enableAutomationTool = prefs.getBoolean(KEY_ENABLE_AUTOMATION_TOOL, true),
+            enableCallingTools = prefs.getBoolean(KEY_ENABLE_CALLING_TOOLS, true),
             language = language,
             voicePreference = voice,
             selectedTtsVoiceName = prefs.getString(KEY_SELECTED_TTS_VOICE, "") ?: "",
@@ -143,6 +144,7 @@ class SettingsManager(context: Context) {
             .putBoolean(KEY_ENABLE_DEVICE_TOOLS, settings.enableDeviceTools)
             .putBoolean(KEY_ENABLE_MEMORY_TOOLS, settings.enableMemoryTools)
             .putBoolean(KEY_ENABLE_AUTOMATION_TOOL, settings.enableAutomationTool)
+            .putBoolean(KEY_ENABLE_CALLING_TOOLS, settings.enableCallingTools)
             .putString(KEY_LANGUAGE, settings.language.name)
             .putString(KEY_VOICE_PREF, settings.voicePreference.name)
             .putString(KEY_SELECTED_TTS_VOICE, settings.selectedTtsVoiceName)
@@ -170,6 +172,7 @@ class SettingsManager(context: Context) {
         private const val KEY_ENABLE_DEVICE_TOOLS = "enable_device_tools"
         private const val KEY_ENABLE_MEMORY_TOOLS = "enable_memory_tools"
         private const val KEY_ENABLE_AUTOMATION_TOOL = "enable_automation_tool"
+        private const val KEY_ENABLE_CALLING_TOOLS = "enable_calling_tools"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_VOICE_PREF = "voice_preference"
         private const val KEY_SELECTED_TTS_VOICE = "selected_tts_voice"

@@ -55,7 +55,9 @@ class MainActivity : ComponentActivity() {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var aiClient: AIClient
     private val hasMicPermissionFlow = MutableStateFlow(false)
+    private val hasNotificationPermissionFlow = MutableStateFlow(false)
     private val hasBtPermissionFlow = MutableStateFlow(false)
+    private val hasCallingPermissionsFlow = MutableStateFlow(false)
     private val serviceStateFlow = MutableStateFlow(VoiceServiceState())
 
     private var boundService: VoiceAssistantService? = null
@@ -88,7 +90,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         hasMicPermissionFlow.value = checkMicPermission()
+        hasNotificationPermissionFlow.value = hasNotificationPermission()
         hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+        hasCallingPermissionsFlow.value = checkCallingPermissions()
         aiClient = AIClient(
             memoryManager = app.memoryManager,
             toolExecutor = app.aiToolExecutor
@@ -103,7 +107,9 @@ class MainActivity : ComponentActivity() {
                 val bluetoothStatus by app.bluetoothAudioManager.status.collectAsState()
                 val serviceState by serviceStateFlow.collectAsState()
                 val hasMicPermission by hasMicPermissionFlow.collectAsState()
+                val hasNotificationPermission by hasNotificationPermissionFlow.collectAsState()
                 val hasBtPermission by hasBtPermissionFlow.collectAsState()
+                val hasCallingPermissions by hasCallingPermissionsFlow.collectAsState()
 
                 var destination by remember { mutableStateOf(AppDestination.ASSISTANT) }
                 var askedOptionalPermissions by remember { mutableStateOf(false) }
@@ -119,14 +125,28 @@ class MainActivity : ComponentActivity() {
                 ) { results ->
                     val micGranted = results[Manifest.permission.RECORD_AUDIO] ?: checkMicPermission()
                     hasMicPermissionFlow.value = micGranted
+                    hasNotificationPermissionFlow.value = hasNotificationPermission()
                     val btGranted = app.bluetoothAudioManager.hasBluetoothConnectPermission()
                     hasBtPermissionFlow.value = btGranted
+                    hasCallingPermissionsFlow.value = checkCallingPermissions()
                     app.bluetoothAudioManager.refreshStatus()
 
                     if (micGranted && destination == AppDestination.ASSISTANT) {
                         boundService?.clearError()
                         startVoiceForegroundService()
                     }
+                }
+
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { granted ->
+                    hasNotificationPermissionFlow.value = granted || hasNotificationPermission()
+                }
+
+                val callingPermissionsLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestMultiplePermissions()
+                ) {
+                    hasCallingPermissionsFlow.value = checkCallingPermissions()
                 }
 
                 val btOnlyPermissionLauncher = rememberLauncherForActivityResult(
@@ -162,6 +182,7 @@ class MainActivity : ComponentActivity() {
                             aiStatus = aiStatus,
                             messages = messages,
                             hasMicPermission = hasMicPermission,
+                            hasNotificationPermission = hasNotificationPermission,
                             partialTranscript = serviceState.partialTranscript,
                             speechError = serviceState.errorMessage,
                             rmsLevel = serviceState.rmsLevel,
@@ -203,6 +224,11 @@ class MainActivity : ComponentActivity() {
                             onRequestMicPermission = {
                                 permissionLauncher.launch(requiredStartPermissions())
                             },
+                            onRequestNotificationPermission = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            },
                             onOpenAppSettings = {
                                 openAppPermissionSettings()
                             },
@@ -227,6 +253,7 @@ class MainActivity : ComponentActivity() {
                             memories = memories,
                             bluetoothStatus = bluetoothStatus,
                             hasBluetoothConnectPermission = hasBtPermission,
+                            hasCallingPermissions = hasCallingPermissions,
                             wakeWordModelState = wakeWordModelState,
                             availableVoices = serviceState.availableVoices,
                             activeVoiceLabel = serviceState.activeVoiceLabel,
@@ -258,6 +285,14 @@ class MainActivity : ComponentActivity() {
                                     btOnlyPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
                                 }
                             },
+                            onRequestCallingPermissions = {
+                                callingPermissionsLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_CONTACTS,
+                                        Manifest.permission.CALL_PHONE
+                                    )
+                                )
+                            },
                             onDownloadWakeModel = {
                                 app.wakeWordModelManager.downloadDefaultModel()
                             },
@@ -277,7 +312,9 @@ class MainActivity : ComponentActivity() {
                             onBack = {
                                 app.bluetoothAudioManager.refreshStatus()
                                 hasMicPermissionFlow.value = checkMicPermission()
+                                hasNotificationPermissionFlow.value = hasNotificationPermission()
                                 hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+                                hasCallingPermissionsFlow.value = checkCallingPermissions()
                                 destination = AppDestination.ASSISTANT
                             }
                         )
@@ -297,7 +334,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         val granted = checkMicPermission()
         hasMicPermissionFlow.value = granted
+        hasNotificationPermissionFlow.value = hasNotificationPermission()
         hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+        hasCallingPermissionsFlow.value = checkCallingPermissions()
         app.bluetoothAudioManager.refreshStatus()
         if (granted) {
             boundService?.clearError()
@@ -357,6 +396,11 @@ class MainActivity : ComponentActivity() {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         return list
+    }
+
+    private fun checkCallingPermissions(): Boolean {
+        return app.contactsHelper.hasReadContactsPermission() &&
+            app.contactsHelper.hasCallPhonePermission()
     }
 
     private fun checkMicPermission(): Boolean {
