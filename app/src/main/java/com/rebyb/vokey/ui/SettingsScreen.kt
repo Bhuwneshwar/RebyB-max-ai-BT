@@ -30,6 +30,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,6 +59,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rebyb.vokey.ai.AIRequestConfig
+import com.rebyb.vokey.ai.AndroidAIToolExecutor
+import com.rebyb.vokey.ai.MemoryEntry
 import com.rebyb.vokey.speech.TtsVoiceOption
 import com.rebyb.vokey.wakeword.WakeWordModelState
 import com.rebyb.vokey.ui.theme.VokeyBackground
@@ -78,6 +82,7 @@ import java.util.Locale
 @Composable
 fun SettingsScreen(
     settings: AssistantSettings,
+    memories: List<MemoryEntry>,
     bluetoothStatus: BluetoothStatus,
     hasBluetoothConnectPermission: Boolean,
     wakeWordModelState: WakeWordModelState,
@@ -88,6 +93,9 @@ fun SettingsScreen(
     aiTestResult: String?,
     onUpdateSettings: ((AssistantSettings) -> AssistantSettings) -> Unit,
     onSelectAiProvider: (AiProviderType) -> Unit,
+    onAddMemory: (String) -> Unit,
+    onRemoveMemory: (String) -> Unit,
+    onClearMemories: () -> Unit,
     onTestAiConnection: () -> Unit,
     onRequestBluetoothPermission: () -> Unit,
     onDownloadWakeModel: () -> Unit,
@@ -99,6 +107,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var showApiKey by remember { mutableStateOf(false) }
+    var newMemoryInput by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -311,6 +320,172 @@ fun SettingsScreen(
                         text = aiTestResult,
                         color = if (aiTestResult.startsWith("Connected")) Color(0xFF34D399) else Color(0xFFF87171),
                         fontSize = 12.sp
+                    )
+                }
+            }
+
+            // 2B. AI System Prompt & Tuning
+            SettingsCard(title = "AI System Prompt & Tuning") {
+                OutlinedTextField(
+                    value = settings.customSystemPrompt.ifEmpty { AIRequestConfig.DEFAULT_SYSTEM_PROMPT },
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(customSystemPrompt = value) }
+                    },
+                    label = { Text("System Prompt (RebyB Vokey Personality)") },
+                    minLines = 3,
+                    maxLines = 6,
+                    colors = vokeyTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { onUpdateSettings { it.copy(customSystemPrompt = "") } }) {
+                        Text("Reset Default Prompt", color = VokeySecondary, fontSize = 12.sp)
+                    }
+                }
+                Text(
+                    text = "Creativity (Temperature): ${String.format(Locale.US, "%.2f", settings.aiTemperature)}",
+                    color = VokeyTextPrimary,
+                    fontSize = 13.sp
+                )
+                Slider(
+                    value = settings.aiTemperature,
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(aiTemperature = value) }
+                    },
+                    valueRange = 0.0f..1.5f,
+                    colors = vokeySliderColors()
+                )
+                Text(
+                    text = "Context History Turns: ${settings.maxContextTurns}",
+                    color = VokeyTextPrimary,
+                    fontSize = 13.sp
+                )
+                Slider(
+                    value = settings.maxContextTurns.toFloat(),
+                    onValueChange = { value ->
+                        onUpdateSettings { it.copy(maxContextTurns = value.toInt()) }
+                    },
+                    valueRange = 4f..30f,
+                    colors = vokeySliderColors()
+                )
+            }
+
+            // 2C. AI Long-Term Memory
+            SettingsCard(title = "AI Memory (${memories.size}/50)") {
+                SettingsToggleRow(
+                    title = "Enable Long-Term AI Memory",
+                    subtitle = "Saved facts har conversation mein AI system prompt ke saath bheje jate hain.",
+                    checked = settings.enableAiMemory,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(enableAiMemory = checked) }
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newMemoryInput,
+                        onValueChange = { newMemoryInput = it },
+                        label = { Text("Add fact (e.g. Mera naam Rahul hai)") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            if (newMemoryInput.isNotBlank()) {
+                                onAddMemory(newMemoryInput)
+                                newMemoryInput = ""
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = VokeyPrimary,
+                            contentColor = Color(0xFF04131D)
+                        )
+                    ) {
+                        Text("Add")
+                    }
+                }
+                if (memories.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = VokeyBorder)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    memories.forEach { entry ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "• ${entry.content}",
+                                color = VokeyTextPrimary,
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onRemoveMemory(entry.id) }) {
+                                Text("Remove", color = Color(0xFFF87171), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = onClearMemories) {
+                            Text("Clear All Memories", color = Color(0xFFF87171), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // 2D. AI Tools / Function Calling
+            SettingsCard(title = "AI Tools & Functions") {
+                SettingsToggleRow(
+                    title = "Enable AI Function Calling (Tools)",
+                    subtitle = "AI ko live phone tools call karne ki permission dein (OpenAI/Gemini compatible).",
+                    checked = settings.enableAiTools,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(enableAiTools = checked) }
+                    }
+                )
+                if (settings.enableAiTools) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(color = VokeyBorder)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    SettingsToggleRow(
+                        title = "Device & App Tools",
+                        subtitle = "Time/Date, Battery & Bluetooth status, aur installed apps open karna.",
+                        checked = settings.enableDeviceTools,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableDeviceTools = checked) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Auto-Memory Tools",
+                        subtitle = "Baat karte waqt \"Yaad rakhna...\" ya \"Bhool jao...\" bolne par memory update.",
+                        checked = settings.enableMemoryTools,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableMemoryTools = checked) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Automation Broadcast Tool (MacroDroid/Tasker)",
+                        subtitle = "Broadcasts ${AndroidAIToolExecutor.ACTION_AI_TOOL_BROADCAST} with action_name & parameter.",
+                        checked = settings.enableAutomationTool,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableAutomationTool = checked) }
+                        }
                     )
                 }
             }
@@ -635,6 +810,43 @@ fun SettingsScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = VokeyTextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                color = VokeyTextSecondary,
+                fontSize = 12.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF04131D),
+                checkedTrackColor = VokeyPrimary
+            )
+        )
     }
 }
 

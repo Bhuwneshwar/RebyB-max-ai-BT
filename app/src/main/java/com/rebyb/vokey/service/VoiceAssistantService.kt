@@ -84,7 +84,7 @@ class VoiceAssistantService : Service() {
     private lateinit var textToSpeechManager: TextToSpeechManager
     private lateinit var wakeWordDetector: WakeWordDetector
     private lateinit var notificationManager: NotificationManager
-    private val aiClient = AIClient()
+    private lateinit var aiClient: AIClient
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var aiJob: Job? = null
@@ -106,6 +106,10 @@ class VoiceAssistantService : Service() {
         speechRecognizerManager = SpeechRecognizerManager(this)
         textToSpeechManager = TextToSpeechManager(this, app.audioManagerController)
         wakeWordDetector = WakeWordDetector()
+        aiClient = AIClient(
+            memoryManager = app.memoryManager,
+            toolExecutor = app.aiToolExecutor
+        )
 
         ensureNotificationChannel()
         observeEngineStates()
@@ -536,6 +540,10 @@ class VoiceAssistantService : Service() {
                         queueMode = TextToSpeech.QUEUE_FLUSH,
                         onDone = onReplyFinished
                     )
+                }
+
+                is AIResult.ToolCalls -> {
+                    onReplyFinished()
                 }
             }
         }

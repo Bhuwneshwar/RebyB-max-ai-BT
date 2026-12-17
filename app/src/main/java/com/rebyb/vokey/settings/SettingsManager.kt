@@ -36,7 +36,9 @@ class SettingsManager(context: Context) {
             speechPitch = updated.speechPitch.coerceIn(0.7f, 1.4f),
             aiEndpoint = updated.aiEndpoint.trim(),
             aiApiKey = updated.aiApiKey.trim(),
-            aiModel = updated.aiModel.trim()
+            aiModel = updated.aiModel.trim(),
+            aiTemperature = updated.aiTemperature.coerceIn(0.0f, 1.5f),
+            maxContextTurns = updated.maxContextTurns.coerceIn(4, 30)
         )
         saveSettings(sanitized)
         _settings.value = sanitized
@@ -106,6 +108,14 @@ class SettingsManager(context: Context) {
             aiEndpoint = prefs.getString(KEY_AI_ENDPOINT, provider.defaultEndpoint) ?: provider.defaultEndpoint,
             aiApiKey = prefs.getString(KEY_AI_API_KEY, "") ?: "",
             aiModel = prefs.getString(KEY_AI_MODEL, provider.defaultModel) ?: provider.defaultModel,
+            customSystemPrompt = prefs.getString(KEY_AI_SYSTEM_PROMPT, "") ?: "",
+            aiTemperature = prefs.getFloat(KEY_AI_TEMPERATURE, 0.7f),
+            maxContextTurns = prefs.getInt(KEY_AI_MAX_CONTEXT, 14),
+            enableAiMemory = prefs.getBoolean(KEY_ENABLE_AI_MEMORY, true),
+            enableAiTools = prefs.getBoolean(KEY_ENABLE_AI_TOOLS, true),
+            enableDeviceTools = prefs.getBoolean(KEY_ENABLE_DEVICE_TOOLS, true),
+            enableMemoryTools = prefs.getBoolean(KEY_ENABLE_MEMORY_TOOLS, true),
+            enableAutomationTool = prefs.getBoolean(KEY_ENABLE_AUTOMATION_TOOL, true),
             language = language,
             voicePreference = voice,
             selectedTtsVoiceName = prefs.getString(KEY_SELECTED_TTS_VOICE, "") ?: "",
@@ -125,6 +135,14 @@ class SettingsManager(context: Context) {
             .putString(KEY_AI_ENDPOINT, settings.aiEndpoint)
             .putString(KEY_AI_API_KEY, settings.aiApiKey)
             .putString(KEY_AI_MODEL, settings.aiModel)
+            .putString(KEY_AI_SYSTEM_PROMPT, settings.customSystemPrompt)
+            .putFloat(KEY_AI_TEMPERATURE, settings.aiTemperature)
+            .putInt(KEY_AI_MAX_CONTEXT, settings.maxContextTurns)
+            .putBoolean(KEY_ENABLE_AI_MEMORY, settings.enableAiMemory)
+            .putBoolean(KEY_ENABLE_AI_TOOLS, settings.enableAiTools)
+            .putBoolean(KEY_ENABLE_DEVICE_TOOLS, settings.enableDeviceTools)
+            .putBoolean(KEY_ENABLE_MEMORY_TOOLS, settings.enableMemoryTools)
+            .putBoolean(KEY_ENABLE_AUTOMATION_TOOL, settings.enableAutomationTool)
             .putString(KEY_LANGUAGE, settings.language.name)
             .putString(KEY_VOICE_PREF, settings.voicePreference.name)
             .putString(KEY_SELECTED_TTS_VOICE, settings.selectedTtsVoiceName)
@@ -144,6 +162,14 @@ class SettingsManager(context: Context) {
         private const val KEY_AI_ENDPOINT = "ai_endpoint"
         private const val KEY_AI_API_KEY = "ai_api_key"
         private const val KEY_AI_MODEL = "ai_model"
+        private const val KEY_AI_SYSTEM_PROMPT = "ai_system_prompt"
+        private const val KEY_AI_TEMPERATURE = "ai_temperature"
+        private const val KEY_AI_MAX_CONTEXT = "ai_max_context_turns"
+        private const val KEY_ENABLE_AI_MEMORY = "enable_ai_memory"
+        private const val KEY_ENABLE_AI_TOOLS = "enable_ai_tools"
+        private const val KEY_ENABLE_DEVICE_TOOLS = "enable_device_tools"
+        private const val KEY_ENABLE_MEMORY_TOOLS = "enable_memory_tools"
+        private const val KEY_ENABLE_AUTOMATION_TOOL = "enable_automation_tool"
         private const val KEY_LANGUAGE = "language"
         private const val KEY_VOICE_PREF = "voice_preference"
         private const val KEY_SELECTED_TTS_VOICE = "selected_tts_voice"

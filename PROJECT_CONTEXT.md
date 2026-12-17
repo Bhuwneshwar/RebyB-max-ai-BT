@@ -79,8 +79,10 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `speech/ActivationSoundPlayer.kt` | Non-blocking `ToneGenerator` chime on wake-word detection. |
 | `audio/BluetoothAudioManager.kt` | Separately inspects `GET_DEVICES_INPUTS` and `GET_DEVICES_OUTPUTS` (never assumes output implies mic); routes HFP/SCO & LE Audio via `setCommunicationDevice` (API 31+) or SCO fallback; auto-switches on connect/disconnect; restores `MODE_NORMAL`. |
 | `audio/AudioManagerController.kt` | Selects `USAGE_VOICE_COMMUNICATION` vs `USAGE_ASSISTANT` `AudioAttributes` and manages `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`. |
-| `ai/AIProvider.kt` | `OpenAICompatibleProvider` (OpenAI, Gemini OpenAI-compat, Groq, OpenRouter, custom SSE/JSON) and `GeminiNativeProvider` (`:generateContent`), with 15s/35s timeouts and HTTP status mapping. |
-| `ai/AIClient.kt` | Provider router, RebyB Vokey personality prompt, 14-turn history assembly, 2-retry transient backoff, and `testConnection()`. |
+| `ai/AIProvider.kt` | `OpenAICompatibleProvider` (SSE + tool_calls streaming) and `GeminiNativeProvider` (`:generateContent` + functionDeclarations/functionCall), with 15s/35s timeouts and HTTP status mapping. |
+| `ai/AIClient.kt` | Provider router, custom system prompt + long-term memory injection, tool-calling execution loop (with HTTP 400 fallback), configurable temperature/context turns, 2-retry transient backoff, and `testConnection()`. |
+| `ai/MemoryManager.kt` | Persistent long-term user facts (`SharedPreferences` `"rebyb_vokey_memory"`, max 50 items) injected into AI system prompt and manageable via UI or AI tools. |
+| `ai/AIToolRegistry.kt` | `AndroidAIToolExecutor`: on-device tools (`get_current_datetime`, `get_device_status`, `open_app`, `remember_fact`, `forget_fact`, `trigger_automation` broadcasting `com.rebyb.vokey.ACTION_AI_TOOL`). |
 | `conversation/ConversationManager.kt` | Persists up to 100 chat turns as JSON in `SharedPreferences`. |
 | `conversation/VoiceCommandClassifier.kt` | Classifies `"Vokey sleep"`, `"Goodbye"`, and `"Stop listening"` phrases. |
 | `settings/SettingsManager.kt` | `StateFlow<AssistantSettings>` persisted in `MODE_PRIVATE` `SharedPreferences` (API keys stored locally only, never hardcoded). |
@@ -118,5 +120,5 @@ Declared in `app/src/main/AndroidManifest.xml`:
 ---
 
 ## 7. Current Status & Planned Next Work
-- **Completed**: All 10 initial build phases (UI, SpeechRecognizer, Female Hindi TTS, Offline Vosk Wake-Word `"Max"`, Screen-Off Microphone Foreground Service, Bluetooth HFP/BLE/A2DP routing, Modular Streaming AI Client, Continuous & Single-Command Modes, Unit Tests, Verified `RebyB-Vokey.apk`).
+- **Completed**: All 10 initial build phases + AI Config Functions (Custom System Prompt, Temperature, Context Turns, Persistent AI Long-Term Memory, and OpenAI/Gemini Function-Calling Tools including `get_current_datetime`, `get_device_status`, `open_app`, `remember_fact`, `forget_fact`, and `trigger_automation` broadcast).
 - **Pending / Discussed Next Feature** *(not yet implemented)*: Tasker/MacroDroid event plugin & Android broadcast intent triggers upon wake-word/command events.

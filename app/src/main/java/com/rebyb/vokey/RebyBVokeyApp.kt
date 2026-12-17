@@ -1,6 +1,8 @@
 package com.rebyb.vokey
 
 import android.app.Application
+import com.rebyb.vokey.ai.AndroidAIToolExecutor
+import com.rebyb.vokey.ai.MemoryManager
 import com.rebyb.vokey.audio.AudioManagerController
 import com.rebyb.vokey.audio.BluetoothAudioManager
 import com.rebyb.vokey.conversation.ConversationManager
@@ -9,7 +11,7 @@ import com.rebyb.vokey.wakeword.WakeWordModelManager
 
 /**
  * Application-scoped container sharing persistent settings, conversation history,
- * wake-word model state, and Bluetooth audio routing between UI and Service.
+ * long-term AI memory, tool execution, wake-word model state, and Bluetooth audio routing.
  */
 class RebyBVokeyApp : Application() {
 
@@ -17,6 +19,9 @@ class RebyBVokeyApp : Application() {
         private set
 
     lateinit var conversationManager: ConversationManager
+        private set
+
+    lateinit var memoryManager: MemoryManager
         private set
 
     lateinit var wakeWordModelManager: WakeWordModelManager
@@ -28,13 +33,22 @@ class RebyBVokeyApp : Application() {
     lateinit var bluetoothAudioManager: BluetoothAudioManager
         private set
 
+    lateinit var aiToolExecutor: AndroidAIToolExecutor
+        private set
+
     override fun onCreate() {
         super.onCreate()
         settingsManager = SettingsManager(this)
         conversationManager = ConversationManager(this)
+        memoryManager = MemoryManager(this)
         wakeWordModelManager = WakeWordModelManager(this)
         audioManagerController = AudioManagerController(this)
         bluetoothAudioManager = BluetoothAudioManager(this)
         bluetoothAudioManager.startMonitoring()
+        aiToolExecutor = AndroidAIToolExecutor(
+            context = this,
+            memoryManager = memoryManager,
+            bluetoothAudioManager = bluetoothAudioManager
+        )
     }
 }

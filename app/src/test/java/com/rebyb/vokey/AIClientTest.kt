@@ -5,6 +5,9 @@ import com.rebyb.vokey.ai.AIMessage
 import com.rebyb.vokey.ai.AIProvider
 import com.rebyb.vokey.ai.AIRequestConfig
 import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.ai.AIToolCall
+import com.rebyb.vokey.ai.AIToolExecutor
+import com.rebyb.vokey.ai.AIToolSchema
 import com.rebyb.vokey.ui.AiProviderType
 import com.rebyb.vokey.ui.AssistantSettings
 import com.rebyb.vokey.ui.ConversationMessage
@@ -85,5 +88,117 @@ class AIClientTest {
         assertEquals("Haan boss!", (result as AIResult.Success).text)
         assertEquals(2, attempts)
         assertEquals(listOf("Haan boss!"), chunks)
+    }
+
+    @Test
+    fun customSystemPromptTemperatureContextLimitAndToolRoundTripWork() = runBlocking {
+        var capturedConfig: AIRequestConfig? = null
+        var callCount = 0
+        var lastMessages: List<AIMessage> = emptyList()
+
+        val fakeToolExecutor = object : AIToolExecutor {
+            override fun availableTools(settings: AssistantSettings): List<AIToolSchema> = listOf(
+                AIToolSchema(
+                    name = "get_current_datetime",
+                    description = "Get time",
+                    parametersJsonString = """{"type":"object"}"""
+                )
+            )
+
+            override fun execute(name: String, argumentsJson: String): String {
+                assertEquals("get_current_datetime", name)
+                return """{"datetime":"17 Dec 2026, 03:30 PM"}"""
+            }
+        }
+
+        val fakeOpenAi = object : AIProvider {
+            override suspend fun streamChat(
+                config: AIRequestConfig,
+                messages: List<AIMessage>,
+                onChunk: (String) -> Unit
+            ): AIResult {
+                capturedConfig = config
+                lastMessages = messages
+                callCount++
+                return if (callCount == 1) {
+                    AIResult.ToolCalls(
+                        listOf(AIToolCall(id = "tc_1", name = "get_current_datetime", argumentsJson = "{}"))
+                    )
+                } else {
+                    onChunk("Boss, abhi 3:30 PM baje hain.")
+                    AIResult.Success("Boss, abhi 3:30 PM baje hain.")
+                }
+            }
+        }
+
+        val client = AIClient(
+            openAiProvider = fakeOpenAi,
+            geminiNativeProvider = fakeOpenAi,
+            toolExecutor = fakeToolExecutor
+        )
+
+        val longHistory = (1..10).map { i ->
+            ConversationMessage("$i", MessageRole.USER, "Msg $i", i * 1000L)
+        }
+        val settings = AssistantSettings(
+            aiProvider = AiProviderType.OPENAI_COMPATIBLE,
+            aiApiKey = "test-key",
+            customSystemPrompt = "Be ultra concise.",
+            aiTemperature = 0.35f,
+            maxContextTurns = 4,
+            enableAiTools = true
+        )
+
+        val result = client.generateReply(settings, longHistory, "Time kya hua?") {}
+
+        assertTrue(result is AIResult.Success)
+        assertEquals("Boss, abhi 3:30 PM baje hain.", (result as AIResult.Success).text)
+        assertEquals(2, callCount)
+        assertTrue(capturedConfig?.systemPrompt?.startsWith("Be ultra concise.") == true)
+        assertEquals(0.35f, capturedConfig?.temperature)
+        // 1 system + 4 history + 1 current user + 1 assistant tool_call + 1 tool result = 8 messages
+        assertEquals(8, lastMessages.size)
+        assertEquals("tool", lastMessages.last().role)
+    }
+
+    @Test
+    fun fallsBackWithoutToolsWhenEndpointRejectsToolSchemaWithHttp400() = runBlocking {
+        var calls = 0
+        val fakeToolExecutor = object : AIToolExecutor {
+            override fun availableTools(settings: AssistantSettings): List<AIToolSchema> = listOf(
+                AIToolSchema("get_current_datetime", "Get time", """{"type":"object"}""")
+            )
+            override fun execute(name: String, argumentsJson: String): String = "{}"
+        }
+        val provider = object : AIProvider {
+            override suspend fun streamChat(
+                config: AIRequestConfig,
+                messages: List<AIMessage>,
+                onChunk: (String) -> Unit
+            ): AIResult {
+                calls++
+                return if (config.tools.isNotEmpty()) {
+                    AIResult.Failure("tools not supported", retryable = false, statusCode = 400)
+                } else {
+                    AIResult.Success("Fallback reply ok")
+                }
+            }
+        }
+
+        val client = AIClient(
+            openAiProvider = provider,
+            geminiNativeProvider = provider,
+            toolExecutor = fakeToolExecutor
+        )
+        val settings = AssistantSettings(
+            aiProvider = AiProviderType.OPENAI_COMPATIBLE,
+            aiApiKey = "test-key",
+            enableAiTools = true
+        )
+
+        val result = client.generateReply(settings, emptyList(), "Hello") {}
+        assertTrue(result is AIResult.Success)
+        assertEquals("Fallback reply ok", (result as AIResult.Success).text)
+        assertEquals(2, calls)
     }
 }

@@ -15,11 +15,23 @@ import java.net.URL
 import java.nio.charset.StandardCharsets
 
 /**
- * Single message passed to an AI provider.
+ * Tool call requested by an AI model.
+ */
+data class AIToolCall(
+    val id: String,
+    val name: String,
+    val argumentsJson: String
+)
+
+/**
+ * Single message passed to an AI provider, including optional tool-call / tool-result fields.
  */
 data class AIMessage(
     val role: String,
-    val content: String
+    val content: String,
+    val toolCalls: List<AIToolCall> = emptyList(),
+    val toolCallId: String? = null,
+    val toolName: String? = null
 )
 
 /**
@@ -31,7 +43,9 @@ data class AIRequestConfig(
     val apiKey: String,
     val model: String,
     val language: AssistantLanguage,
-    val systemPrompt: String = DEFAULT_SYSTEM_PROMPT
+    val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
+    val temperature: Float = 0.7f,
+    val tools: List<AIToolSchema> = emptyList()
 ) {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
@@ -42,11 +56,15 @@ data class AIRequestConfig(
 }
 
 /**
- * Outcome of an AI request, distinguishing retryable transient failures from
- * configuration/authentication errors.
+ * Outcome of an AI request, distinguishing final answers, tool calls,
+ * and retryable vs non-retryable failures.
  */
 sealed class AIResult {
     data class Success(val text: String) : AIResult()
+    data class ToolCalls(
+        val calls: List<AIToolCall>,
+        val partialText: String = ""
+    ) : AIResult()
     data class Failure(
         val userMessage: String,
         val retryable: Boolean,
@@ -55,7 +73,7 @@ sealed class AIResult {
 }
 
 /**
- * Modular AI provider contract supporting streaming text chunks.
+ * Modular AI provider contract supporting streaming text chunks and tool calls.
  */
 interface AIProvider {
     suspend fun streamChat(
@@ -95,17 +113,12 @@ class OpenAICompatibleProvider : AIProvider {
             val payload = JSONObject().apply {
                 put("model", config.model)
                 put("stream", true)
-                put("temperature", 0.7)
-                put("messages", JSONArray().apply {
-                    messages.forEach { msg ->
-                        put(
-                            JSONObject().apply {
-                                put("role", msg.role)
-                                put("content", msg.content)
-                            }
-                        )
-                    }
-                })
+                put("temperature", config.temperature.toDouble())
+                put("messages", serializeMessages(messages))
+                if (config.tools.isNotEmpty()) {
+                    put("tools", serializeTools(config.tools))
+                    put("tool_choice", "auto")
+                }
             }
 
             OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
@@ -121,37 +134,9 @@ class OpenAICompatibleProvider : AIProvider {
 
             val contentType = connection.contentType.orEmpty().lowercase()
             if (contentType.contains("text/event-stream")) {
-                val fullText = StringBuilder()
-                BufferedReader(InputStreamReader(connection.inputStream, StandardCharsets.UTF_8)).use { reader ->
-                    while (currentCoroutineContext().isActive) {
-                        val line = reader.readLine() ?: break
-                        if (!line.startsWith("data:")) continue
-                        val data = line.removePrefix("data:").trim()
-                        if (data == "[DONE]") break
-                        if (data.isEmpty()) continue
-
-                        val deltaText = extractOpenAiDelta(data)
-                        if (deltaText.isNotEmpty()) {
-                            fullText.append(deltaText)
-                            onChunk(deltaText)
-                        }
-                    }
-                }
-                val result = fullText.toString().trim()
-                if (result.isEmpty()) {
-                    AIResult.Failure("AI ne empty response bheja.", retryable = true)
-                } else {
-                    AIResult.Success(result)
-                }
+                parseSseStream(connection, onChunk)
             } else {
-                val rawJson = readStreamSafely(connection.inputStream)
-                val text = extractOpenAiMessage(rawJson)
-                if (text.isBlank()) {
-                    AIResult.Failure("AI response parse nahi ho paya.", retryable = false)
-                } else {
-                    onChunk(text)
-                    AIResult.Success(text)
-                }
+                parseJsonCompletion(readStreamSafely(connection.inputStream), onChunk)
             }
         } catch (ex: IOException) {
             AIResult.Failure(
@@ -168,38 +153,190 @@ class OpenAICompatibleProvider : AIProvider {
         }
     }
 
-    private fun extractOpenAiDelta(jsonLine: String): String {
-        return try {
-            val obj = JSONObject(jsonLine)
-            val choices = obj.optJSONArray("choices") ?: return ""
-            if (choices.length() == 0) return ""
-            val choice = choices.getJSONObject(0)
-            val delta = choice.optJSONObject("delta")
-            if (delta != null && delta.has("content") && !delta.isNull("content")) {
-                delta.optString("content", "")
-            } else {
-                val msg = choice.optJSONObject("message")
-                msg?.optString("content", "") ?: ""
+    private suspend fun parseSseStream(
+        connection: HttpURLConnection,
+        onChunk: (String) -> Unit
+    ): AIResult {
+        val fullText = StringBuilder()
+        val toolAccumulators = linkedMapOf<Int, MutableToolCall>()
+
+        BufferedReader(InputStreamReader(connection.inputStream, StandardCharsets.UTF_8)).use { reader ->
+            while (currentCoroutineContext().isActive) {
+                val line = reader.readLine() ?: break
+                if (!line.startsWith("data:")) continue
+                val data = line.removePrefix("data:").trim()
+                if (data == "[DONE]") break
+                if (data.isEmpty()) continue
+
+                val obj = runCatching { JSONObject(data) }.getOrNull() ?: continue
+                val choices = obj.optJSONArray("choices") ?: continue
+                if (choices.length() == 0) continue
+                val choice = choices.getJSONObject(0)
+                val delta = choice.optJSONObject("delta")
+
+                if (delta != null) {
+                    if (delta.has("content") && !delta.isNull("content")) {
+                        val deltaText = delta.optString("content", "")
+                        if (deltaText.isNotEmpty()) {
+                            fullText.append(deltaText)
+                            onChunk(deltaText)
+                        }
+                    }
+
+                    val toolCallsArray = delta.optJSONArray("tool_calls")
+                    if (toolCallsArray != null) {
+                        for (i in 0 until toolCallsArray.length()) {
+                            val tc = toolCallsArray.getJSONObject(i)
+                            val index = tc.optInt("index", i)
+                            val acc = toolAccumulators.getOrPut(index) { MutableToolCall() }
+                            val id = tc.optString("id", "")
+                            if (id.isNotEmpty()) acc.id = id
+                            val fn = tc.optJSONObject("function")
+                            if (fn != null) {
+                                val fnName = fn.optString("name", "")
+                                if (fnName.isNotEmpty()) acc.name += fnName
+                                val fnArgs = fn.optString("arguments", "")
+                                if (fnArgs.isNotEmpty()) acc.arguments.append(fnArgs)
+                            }
+                        }
+                    }
+                } else {
+                    val msg = choice.optJSONObject("message")
+                    val text = msg?.optString("content", "") ?: ""
+                    if (text.isNotEmpty()) {
+                        fullText.append(text)
+                        onChunk(text)
+                    }
+                }
             }
-        } catch (_: Exception) {
-            ""
+        }
+
+        if (toolAccumulators.isNotEmpty()) {
+            val calls = toolAccumulators.entries
+                .sortedBy { it.key }
+                .mapIndexed { idx, entry ->
+                    val acc = entry.value
+                    AIToolCall(
+                        id = acc.id.ifBlank { "call_$idx" },
+                        name = acc.name.trim(),
+                        argumentsJson = acc.arguments.toString().ifBlank { "{}" }
+                    )
+                }
+                .filter { it.name.isNotEmpty() }
+
+            if (calls.isNotEmpty()) {
+                return AIResult.ToolCalls(calls = calls, partialText = fullText.toString().trim())
+            }
+        }
+
+        val result = fullText.toString().trim()
+        return if (result.isEmpty()) {
+            AIResult.Failure("AI ne empty response bheja.", retryable = true)
+        } else {
+            AIResult.Success(result)
         }
     }
 
-    private fun extractOpenAiMessage(rawJson: String): String {
-        return try {
-            val obj = JSONObject(rawJson)
-            val choices = obj.optJSONArray("choices") ?: return ""
-            if (choices.length() == 0) return ""
-            choices.getJSONObject(0)
-                .optJSONObject("message")
-                ?.optString("content", "")
-                ?.trim()
-                .orEmpty()
-        } catch (_: Exception) {
-            ""
+    private fun parseJsonCompletion(rawJson: String, onChunk: (String) -> Unit): AIResult {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull()
+            ?: return AIResult.Failure("AI response parse nahi ho paya.", retryable = false)
+        val choices = obj.optJSONArray("choices")
+            ?: return AIResult.Failure("AI response mein choices missing hain.", retryable = false)
+        if (choices.length() == 0) {
+            return AIResult.Failure("AI response empty aaya.", retryable = false)
+        }
+
+        val message = choices.getJSONObject(0).optJSONObject("message")
+            ?: return AIResult.Failure("AI message missing hai.", retryable = false)
+
+        val toolCallsArray = message.optJSONArray("tool_calls")
+        if (toolCallsArray != null && toolCallsArray.length() > 0) {
+            val calls = buildList {
+                for (i in 0 until toolCallsArray.length()) {
+                    val tc = toolCallsArray.getJSONObject(i)
+                    val fn = tc.optJSONObject("function") ?: continue
+                    val name = fn.optString("name", "").trim()
+                    if (name.isNotEmpty()) {
+                        add(
+                            AIToolCall(
+                                id = tc.optString("id", "call_$i"),
+                                name = name,
+                                argumentsJson = fn.optString("arguments", "{}")
+                            )
+                        )
+                    }
+                }
+            }
+            if (calls.isNotEmpty()) {
+                return AIResult.ToolCalls(calls, message.optString("content", "").trim())
+            }
+        }
+
+        val text = message.optString("content", "").trim()
+        return if (text.isBlank()) {
+            AIResult.Failure("AI ne empty response bheja.", retryable = false)
+        } else {
+            onChunk(text)
+            AIResult.Success(text)
         }
     }
+
+    private fun serializeMessages(messages: List<AIMessage>): JSONArray {
+        return JSONArray().apply {
+            messages.forEach { msg ->
+                put(
+                    JSONObject().apply {
+                        put("role", msg.role)
+                        if (msg.toolCalls.isNotEmpty()) {
+                            if (msg.content.isNotEmpty()) {
+                                put("content", msg.content)
+                            } else {
+                                put("content", JSONObject.NULL)
+                            }
+                            put("tool_calls", JSONArray().apply {
+                                msg.toolCalls.forEach { call ->
+                                    put(JSONObject().apply {
+                                        put("id", call.id)
+                                        put("type", "function")
+                                        put("function", JSONObject().apply {
+                                            put("name", call.name)
+                                            put("arguments", call.argumentsJson)
+                                        })
+                                    })
+                                }
+                            })
+                        } else {
+                            put("content", msg.content)
+                        }
+                        if (msg.role == "tool" && !msg.toolCallId.isNullOrBlank()) {
+                            put("tool_call_id", msg.toolCallId)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun serializeTools(tools: List<AIToolSchema>): JSONArray {
+        return JSONArray().apply {
+            tools.forEach { tool ->
+                put(JSONObject().apply {
+                    put("type", "function")
+                    put("function", JSONObject().apply {
+                        put("name", tool.name)
+                        put("description", tool.description)
+                        put("parameters", JSONObject(tool.parametersJsonString))
+                    })
+                })
+            }
+        }
+    }
+
+    private class MutableToolCall(
+        var id: String = "",
+        var name: String = "",
+        val arguments: StringBuilder = StringBuilder()
+    )
 
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
@@ -208,7 +345,8 @@ class OpenAICompatibleProvider : AIProvider {
 }
 
 /**
- * Provider for native Google Gemini REST endpoints (:generateContent / :streamGenerateContent).
+ * Provider for native Google Gemini REST endpoints (:generateContent / :streamGenerateContent),
+ * with functionDeclarations / functionCall support.
  */
 class GeminiNativeProvider : AIProvider {
 
@@ -237,16 +375,7 @@ class GeminiNativeProvider : AIProvider {
             }
 
             val systemText = messages.firstOrNull { it.role == "system" }?.content ?: config.systemPrompt
-            val contents = JSONArray().apply {
-                messages.filter { it.role != "system" }.forEach { msg ->
-                    put(
-                        JSONObject().apply {
-                            put("role", if (msg.role == "assistant") "model" else "user")
-                            put("parts", JSONArray().put(JSONObject().put("text", msg.content)))
-                        }
-                    )
-                }
-            }
+            val contents = serializeGeminiContents(messages)
 
             val payload = JSONObject().apply {
                 put(
@@ -254,6 +383,23 @@ class GeminiNativeProvider : AIProvider {
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemText)))
                 )
                 put("contents", contents)
+                put(
+                    "generationConfig",
+                    JSONObject().put("temperature", config.temperature.toDouble())
+                )
+                if (config.tools.isNotEmpty()) {
+                    put("tools", JSONArray().put(JSONObject().apply {
+                        put("functionDeclarations", JSONArray().apply {
+                            config.tools.forEach { tool ->
+                                put(JSONObject().apply {
+                                    put("name", tool.name)
+                                    put("description", tool.description)
+                                    put("parameters", JSONObject(tool.parametersJsonString))
+                                })
+                            }
+                        })
+                    }))
+                }
             }
 
             OutputStreamWriter(connection.outputStream, StandardCharsets.UTF_8).use { writer ->
@@ -267,13 +413,7 @@ class GeminiNativeProvider : AIProvider {
             }
 
             val body = readStreamSafely(connection.inputStream)
-            val text = extractGeminiText(body)
-            if (text.isBlank()) {
-                AIResult.Failure("Gemini response empty aaya.", retryable = false)
-            } else {
-                onChunk(text)
-                AIResult.Success(text)
-            }
+            parseGeminiResponse(body, onChunk)
         } catch (ex: IOException) {
             AIResult.Failure(
                 userMessage = "Network timeout ya connection error: ${ex.message ?: "check internet"}",
@@ -289,35 +429,108 @@ class GeminiNativeProvider : AIProvider {
         }
     }
 
-    private fun extractGeminiText(rawJson: String): String {
-        return try {
-            val root = if (rawJson.trimStart().startsWith("[")) {
-                val arr = JSONArray(rawJson)
-                val sb = StringBuilder()
-                for (i in 0 until arr.length()) {
-                    sb.append(extractCandidateText(arr.getJSONObject(i)))
+    private fun serializeGeminiContents(messages: List<AIMessage>): JSONArray {
+        return JSONArray().apply {
+            messages.filter { it.role != "system" }.forEach { msg ->
+                when {
+                    msg.role == "assistant" && msg.toolCalls.isNotEmpty() -> {
+                        val parts = JSONArray()
+                        msg.toolCalls.forEach { call ->
+                            val argsObj = runCatching { JSONObject(call.argumentsJson) }
+                                .getOrDefault(JSONObject())
+                            parts.put(
+                                JSONObject().put(
+                                    "functionCall",
+                                    JSONObject().apply {
+                                        put("name", call.name)
+                                        put("args", argsObj)
+                                    }
+                                )
+                            )
+                        }
+                        put(JSONObject().put("role", "model").put("parts", parts))
+                    }
+
+                    msg.role == "tool" -> {
+                        val responseObj = runCatching { JSONObject(msg.content) }
+                            .getOrElse { JSONObject().put("result", msg.content) }
+                        val part = JSONObject().put(
+                            "functionResponse",
+                            JSONObject().apply {
+                                put("name", msg.toolName ?: "tool")
+                                put("response", responseObj)
+                            }
+                        )
+                        put(JSONObject().put("role", "user").put("parts", JSONArray().put(part)))
+                    }
+
+                    else -> {
+                        put(
+                            JSONObject().apply {
+                                put("role", if (msg.role == "assistant") "model" else "user")
+                                put("parts", JSONArray().put(JSONObject().put("text", msg.content)))
+                            }
+                        )
+                    }
                 }
-                return sb.toString().trim()
-            } else {
-                JSONObject(rawJson)
             }
-            extractCandidateText(root).trim()
-        } catch (_: Exception) {
-            ""
         }
     }
 
-    private fun extractCandidateText(obj: JSONObject): String {
-        val candidates = obj.optJSONArray("candidates") ?: return ""
-        if (candidates.length() == 0) return ""
-        val parts = candidates.getJSONObject(0)
-            .optJSONObject("content")
-            ?.optJSONArray("parts") ?: return ""
-        val sb = StringBuilder()
-        for (i in 0 until parts.length()) {
-            sb.append(parts.getJSONObject(i).optString("text", ""))
+    private fun parseGeminiResponse(rawJson: String, onChunk: (String) -> Unit): AIResult {
+        return try {
+            val objects = if (rawJson.trimStart().startsWith("[")) {
+                val arr = JSONArray(rawJson)
+                List(arr.length()) { idx -> arr.getJSONObject(idx) }
+            } else {
+                listOf(JSONObject(rawJson))
+            }
+
+            val textBuilder = StringBuilder()
+            val toolCalls = mutableListOf<AIToolCall>()
+
+            objects.forEach { obj ->
+                val candidates = obj.optJSONArray("candidates") ?: return@forEach
+                if (candidates.length() == 0) return@forEach
+                val parts = candidates.getJSONObject(0)
+                    .optJSONObject("content")
+                    ?.optJSONArray("parts") ?: return@forEach
+
+                for (i in 0 until parts.length()) {
+                    val part = parts.getJSONObject(i)
+                    val fnCall = part.optJSONObject("functionCall")
+                    if (fnCall != null) {
+                        val name = fnCall.optString("name", "").trim()
+                        val args = fnCall.optJSONObject("args")?.toString() ?: "{}"
+                        if (name.isNotEmpty()) {
+                            toolCalls.add(
+                                AIToolCall(
+                                    id = "gemini_call_${toolCalls.size}",
+                                    name = name,
+                                    argumentsJson = args
+                                )
+                            )
+                        }
+                    } else if (part.has("text")) {
+                        textBuilder.append(part.optString("text", ""))
+                    }
+                }
+            }
+
+            if (toolCalls.isNotEmpty()) {
+                return AIResult.ToolCalls(toolCalls, textBuilder.toString().trim())
+            }
+
+            val text = textBuilder.toString().trim()
+            if (text.isBlank()) {
+                AIResult.Failure("Gemini response empty aaya.", retryable = false)
+            } else {
+                onChunk(text)
+                AIResult.Success(text)
+            }
+        } catch (_: Exception) {
+            AIResult.Failure("Gemini response parse nahi ho paya.", retryable = false)
         }
-        return sb.toString()
     }
 }
 

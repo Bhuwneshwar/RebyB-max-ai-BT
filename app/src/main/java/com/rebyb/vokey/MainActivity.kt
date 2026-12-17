@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         get() = application as RebyBVokeyApp
 
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val aiClient = AIClient()
+    private lateinit var aiClient: AIClient
     private val hasMicPermissionFlow = MutableStateFlow(false)
     private val hasBtPermissionFlow = MutableStateFlow(false)
     private val serviceStateFlow = MutableStateFlow(VoiceServiceState())
@@ -89,11 +89,16 @@ class MainActivity : ComponentActivity() {
 
         hasMicPermissionFlow.value = checkMicPermission()
         hasBtPermissionFlow.value = app.bluetoothAudioManager.hasBluetoothConnectPermission()
+        aiClient = AIClient(
+            memoryManager = app.memoryManager,
+            toolExecutor = app.aiToolExecutor
+        )
 
         setContent {
             RebyBVokeyTheme {
                 val settings by app.settingsManager.settings.collectAsState()
                 val messages by app.conversationManager.messages.collectAsState()
+                val memories by app.memoryManager.memories.collectAsState()
                 val wakeWordModelState by app.wakeWordModelManager.state.collectAsState()
                 val bluetoothStatus by app.bluetoothAudioManager.status.collectAsState()
                 val serviceState by serviceStateFlow.collectAsState()
@@ -219,6 +224,7 @@ class MainActivity : ComponentActivity() {
                     AppDestination.SETTINGS -> {
                         SettingsScreen(
                             settings = settings,
+                            memories = memories,
                             bluetoothStatus = bluetoothStatus,
                             hasBluetoothConnectPermission = hasBtPermission,
                             wakeWordModelState = wakeWordModelState,
@@ -229,6 +235,9 @@ class MainActivity : ComponentActivity() {
                             aiTestResult = aiTestResult,
                             onUpdateSettings = app.settingsManager::updateSettings,
                             onSelectAiProvider = app.settingsManager::selectAiProvider,
+                            onAddMemory = { fact -> app.memoryManager.addMemory(fact) },
+                            onRemoveMemory = { id -> app.memoryManager.removeMemory(id) },
+                            onClearMemories = { app.memoryManager.clearAll() },
                             onTestAiConnection = {
                                 if (!isTestingAi) {
                                     isTestingAi = true
@@ -237,6 +246,7 @@ class MainActivity : ComponentActivity() {
                                         val res = aiClient.testConnection(app.settingsManager.settings.value)
                                         aiTestResult = when (res) {
                                             is AIResult.Success -> "Connected ✓: ${res.text}"
+                                            is AIResult.ToolCalls -> "Connected ✓"
                                             is AIResult.Failure -> res.userMessage
                                         }
                                         isTestingAi = false
