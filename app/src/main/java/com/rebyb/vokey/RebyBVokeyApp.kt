@@ -1,12 +1,16 @@
 package com.rebyb.vokey
 
+import android.app.Activity
 import android.app.Application
+import android.os.Bundle
 import com.rebyb.vokey.ai.AndroidAIToolExecutor
+import java.lang.ref.WeakReference
 import com.rebyb.vokey.ai.ContactsHelper
 import com.rebyb.vokey.ai.MemoryManager
 import com.rebyb.vokey.ai.ToolGroupManager
 import com.rebyb.vokey.audio.AudioManagerController
 import com.rebyb.vokey.audio.BluetoothAudioManager
+import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.conversation.ConversationManager
 import com.rebyb.vokey.settings.SettingsManager
 import com.rebyb.vokey.wakeword.WakeWordModelManager
@@ -44,8 +48,30 @@ class RebyBVokeyApp : Application() {
     lateinit var aiToolExecutor: AndroidAIToolExecutor
         private set
 
+    @Volatile
+    private var resumedActivityRef: WeakReference<Activity>? = null
+
+    fun currentResumedActivity(): Activity? = resumedActivityRef?.get()
+
     override fun onCreate() {
         super.onCreate()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityResumed(activity: Activity) {
+                resumedActivityRef = WeakReference(activity)
+            }
+
+            override fun onActivityPaused(activity: Activity) {
+                if (resumedActivityRef?.get() === activity) {
+                    resumedActivityRef = null
+                }
+            }
+
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
         settingsManager = SettingsManager(this)
         conversationManager = ConversationManager(this)
         memoryManager = MemoryManager(this)
@@ -54,6 +80,12 @@ class RebyBVokeyApp : Application() {
         wakeWordModelManager = WakeWordModelManager(this)
         audioManagerController = AudioManagerController(this)
         bluetoothAudioManager = BluetoothAudioManager(this)
+        bluetoothAudioManager.setOnDeviceConnectedListener { name, address ->
+            BluetoothAutoStartCoordinator.onDeviceConnected(this, name, address)
+        }
+        bluetoothAudioManager.setOnDeviceDisconnectedListener { name, address ->
+            BluetoothAutoStartCoordinator.onDeviceDisconnected(this, name, address)
+        }
         bluetoothAudioManager.startMonitoring()
         aiToolExecutor = AndroidAIToolExecutor(
             context = this,

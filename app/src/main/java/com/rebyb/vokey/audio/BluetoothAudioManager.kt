@@ -1,8 +1,10 @@
 package com.rebyb.vokey.audio
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.bluetooth.BluetoothA2dp
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothHeadset
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
@@ -24,6 +26,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
+ * Lightweight descriptor of a paired (bonded) Bluetooth device for picker UIs.
+ */
+data class BondedBluetoothDevice(
+    val name: String,
+    val address: String
+)
+
+/**
  * Manages Bluetooth headset detection, separate input/output device inspection,
  * modern communication-device routing (API 31+), SCO fallback (API < 31),
  * automatic connect/disconnect switching, and phone audio restoration.
@@ -38,9 +48,13 @@ class BluetoothAudioManager(context: Context) {
     val status: StateFlow<BluetoothStatus> = _status.asStateFlow()
 
     private var onRouteChangedListener: ((BluetoothStatus) -> Unit)? = null
+    private var onDeviceConnectedListener: ((name: String, address: String) -> Unit)? = null
+    private var onDeviceDisconnectedListener: ((name: String, address: String) -> Unit)? = null
     private var commDeviceListener: AudioManager.OnCommunicationDeviceChangedListener? = null
     private var isStarted = false
     private var wantBluetoothRoute = false
+    private var lastConnectedDeviceName: String = ""
+    private var lastConnectedDeviceAddress: String = ""
 
     private val audioDeviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
@@ -48,15 +62,69 @@ class BluetoothAudioManager(context: Context) {
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-            handleDeviceTopologyChanged()
+            val removedBt = removedDevices?.firstOrNull {
+                isBluetoothMicDevice(it) ||
+                    isBluetoothCommunicationDevice(it) ||
+                    it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            }
+            val removedName = removedBt?.productName?.toString()?.trim().orEmpty()
+            val removedAddr = if (removedBt != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                removedBt.address.trim()
+            } else {
+                ""
+            }
+            handleDeviceTopologyChanged(
+                disconnectedNameHint = removedName,
+                disconnectedAddressHint = removedAddr
+            )
         }
     }
 
     private val bluetoothReceiver = object : BroadcastReceiver() {
+        @Suppress("DEPRECATION")
+        @SuppressLint("MissingPermission")
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED,
-                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED,
+                BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED -> {
+                    val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1)
+                    val device = extractBluetoothDevice(intent)
+                    val name = safeDeviceName(device)
+                    val address = device?.address?.trim().orEmpty()
+                    handleDeviceTopologyChanged(
+                        disconnectedNameHint = name,
+                        disconnectedAddressHint = address
+                    )
+                    if (state == BluetoothProfile.STATE_CONNECTED) {
+                        if (name.isNotBlank()) lastConnectedDeviceName = name
+                        if (address.isNotBlank()) lastConnectedDeviceAddress = address
+                        onDeviceConnectedListener?.invoke(name, address)
+                    } else if (state == BluetoothProfile.STATE_DISCONNECTED && !_status.value.isConnected) {
+                        onDeviceDisconnectedListener?.invoke(name, address)
+                    }
+                }
+
+                BluetoothDevice.ACTION_ACL_CONNECTED -> {
+                    val device = extractBluetoothDevice(intent)
+                    val name = safeDeviceName(device)
+                    val address = device?.address?.trim().orEmpty()
+                    handleDeviceTopologyChanged()
+                    if (name.isNotBlank()) lastConnectedDeviceName = name
+                    if (address.isNotBlank()) lastConnectedDeviceAddress = address
+                    onDeviceConnectedListener?.invoke(name, address)
+                }
+
+                BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
+                    val device = extractBluetoothDevice(intent)
+                    val name = safeDeviceName(device)
+                    val address = device?.address?.trim().orEmpty()
+                    handleDeviceTopologyChanged(
+                        disconnectedNameHint = name,
+                        disconnectedAddressHint = address
+                    )
+                    onDeviceDisconnectedListener?.invoke(name, address)
+                }
+
                 AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED -> handleDeviceTopologyChanged()
             }
         }
@@ -77,6 +145,8 @@ class BluetoothAudioManager(context: Context) {
         val filter = IntentFilter().apply {
             addAction(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
             addAction(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED)
+            addAction(BluetoothDevice.ACTION_ACL_CONNECTED)
+            addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
         }
         ContextCompat.registerReceiver(
@@ -128,6 +198,42 @@ class BluetoothAudioManager(context: Context) {
      */
     fun setOnRoutingChangedListener(listener: ((BluetoothStatus) -> Unit)?) {
         onRouteChangedListener = listener
+    }
+
+    /**
+     * Registers a callback invoked when a Bluetooth audio device connects.
+     */
+    fun setOnDeviceConnectedListener(listener: ((name: String, address: String) -> Unit)?) {
+        onDeviceConnectedListener = listener
+    }
+
+    /**
+     * Registers a callback invoked when a Bluetooth audio device disconnects.
+     */
+    fun setOnDeviceDisconnectedListener(listener: ((name: String, address: String) -> Unit)?) {
+        onDeviceDisconnectedListener = listener
+    }
+
+    /**
+     * Returns all paired (bonded) Bluetooth devices on the phone when BLUETOOTH_CONNECT is granted.
+     */
+    @SuppressLint("MissingPermission")
+    fun getBondedBluetoothDevices(): List<BondedBluetoothDevice> {
+        if (!hasBluetoothConnectPermission()) return emptyList()
+        return try {
+            val btManager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val adapter = btManager?.adapter ?: return emptyList()
+            adapter.bondedDevices.orEmpty()
+                .mapNotNull { dev ->
+                    val address = dev.address?.trim().orEmpty()
+                    if (address.isEmpty()) return@mapNotNull null
+                    val name = dev.name?.trim().orEmpty().ifEmpty { address }
+                    BondedBluetoothDevice(name = name, address = address)
+                }
+                .sortedBy { it.name.lowercase() }
+        } catch (_: SecurityException) {
+            emptyList()
+        }
     }
 
     /**
@@ -257,9 +363,22 @@ class BluetoothAudioManager(context: Context) {
         refreshStatus()
     }
 
-    private fun handleDeviceTopologyChanged() {
+    private fun handleDeviceTopologyChanged(
+        disconnectedNameHint: String = "",
+        disconnectedAddressHint: String = ""
+    ) {
         val previous = _status.value
+        val prevCachedName = lastConnectedDeviceName
+        val prevCachedAddr = lastConnectedDeviceAddress
         val latest = refreshStatus()
+
+        if (latest.isConnected) {
+            val connectedAudio = findFirstConnectedBluetoothAudioInfo()
+            val name = connectedAudio?.first?.takeIf { it.isNotBlank() } ?: latest.deviceName.orEmpty()
+            val address = connectedAudio?.second.orEmpty()
+            if (name.isNotBlank()) lastConnectedDeviceName = name
+            if (address.isNotBlank()) lastConnectedDeviceAddress = address
+        }
 
         if (wantBluetoothRoute) {
             if (latest.hasBluetoothMic && !latest.isCommunicationRouteActive) {
@@ -275,6 +394,53 @@ class BluetoothAudioManager(context: Context) {
         ) {
             onRouteChangedListener?.invoke(_status.value)
         }
+
+        if (!previous.isConnected && latest.isConnected) {
+            val connectedAudio = findFirstConnectedBluetoothAudioInfo()
+            val name = connectedAudio?.first?.takeIf { it.isNotBlank() } ?: latest.deviceName.orEmpty()
+            val address = connectedAudio?.second.orEmpty()
+            onDeviceConnectedListener?.invoke(name, address)
+        } else if (previous.isConnected && !latest.isConnected) {
+            val name = disconnectedNameHint.ifBlank { prevCachedName.ifBlank { previous.deviceName.orEmpty() } }
+            val address = disconnectedAddressHint.ifBlank { prevCachedAddr }
+            lastConnectedDeviceName = ""
+            lastConnectedDeviceAddress = ""
+            onDeviceDisconnectedListener?.invoke(name, address)
+        }
+    }
+
+    private fun findFirstConnectedBluetoothAudioInfo(): Pair<String, String>? {
+        val inputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) }
+            .getOrDefault(emptyArray())
+        val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }
+            .getOrDefault(emptyArray())
+        val match = inputs.firstOrNull { isBluetoothMicDevice(it) }
+            ?: outputs.firstOrNull {
+                isBluetoothCommunicationDevice(it) || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+            }
+            ?: return null
+        val name = match.productName?.toString()?.trim().orEmpty()
+        val address = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            match.address.trim()
+        } else {
+            ""
+        }
+        return name to address
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractBluetoothDevice(intent: Intent): BluetoothDevice? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+        } else {
+            intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun safeDeviceName(device: BluetoothDevice?): String {
+        if (device == null || !hasBluetoothConnectPermission()) return ""
+        return runCatching { device.name?.trim().orEmpty() }.getOrDefault("")
     }
 
     private fun isBluetoothMicDevice(device: AudioDeviceInfo): Boolean {

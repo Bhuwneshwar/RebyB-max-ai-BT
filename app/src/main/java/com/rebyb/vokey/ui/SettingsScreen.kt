@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.rebyb.vokey.ai.AIRequestConfig
 import com.rebyb.vokey.ai.AndroidAIToolExecutor
 import com.rebyb.vokey.ai.MemoryEntry
+import com.rebyb.vokey.audio.BondedBluetoothDevice
 import com.rebyb.vokey.speech.TtsVoiceOption
 import com.rebyb.vokey.wakeword.WakeWordModelState
 import com.rebyb.vokey.ui.theme.VokeyBackground
@@ -88,6 +90,8 @@ fun SettingsScreen(
     hasCallingPermissions: Boolean,
     hasCallScreeningRole: Boolean,
     hasCallControlPermissions: Boolean,
+    hasOverlayPermission: Boolean,
+    bondedBluetoothDevices: List<BondedBluetoothDevice>,
     toolGroupCount: Int,
     wakeWordModelState: WakeWordModelState,
     availableVoices: List<TtsVoiceOption>,
@@ -106,6 +110,8 @@ fun SettingsScreen(
     onRequestCallingPermissions: () -> Unit,
     onRequestCallScreeningRole: () -> Unit,
     onRequestCallControlPermissions: () -> Unit,
+    onRequestOverlayPermission: () -> Unit,
+    onRefreshBondedBluetoothDevices: () -> Unit,
     onDownloadWakeModel: () -> Unit,
     onImportWakeModelZip: () -> Unit,
     onDeleteWakeModel: () -> Unit,
@@ -116,6 +122,162 @@ fun SettingsScreen(
     val context = LocalContext.current
     var showApiKey by remember { mutableStateOf(false) }
     var newMemoryInput by remember { mutableStateOf("") }
+    var showBluetoothDevicePicker by remember { mutableStateOf(false) }
+
+    if (showBluetoothDevicePicker) {
+        AlertDialog(
+            onDismissRequest = { showBluetoothDevicePicker = false },
+            containerColor = VokeySurface,
+            titleContentColor = VokeyTextPrimary,
+            textContentColor = VokeyTextPrimary,
+            title = {
+                Text("Select Bluetooth Device", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Choose which Bluetooth headphone triggers auto-start when connected:",
+                        color = VokeyTextSecondary,
+                        fontSize = 12.sp
+                    )
+                    val anySelected = settings.autoStartBluetoothDeviceAddress.isBlank() &&
+                        settings.autoStartBluetoothDeviceName.isBlank()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onUpdateSettings {
+                                    it.copy(
+                                        autoStartBluetoothDeviceAddress = "",
+                                        autoStartBluetoothDeviceName = ""
+                                    )
+                                }
+                                showBluetoothDevicePicker = false
+                            }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = anySelected,
+                            onClick = {
+                                onUpdateSettings {
+                                    it.copy(
+                                        autoStartBluetoothDeviceAddress = "",
+                                        autoStartBluetoothDeviceName = ""
+                                    )
+                                }
+                                showBluetoothDevicePicker = false
+                            },
+                            colors = RadioButtonDefaults.colors(selectedColor = VokeyPrimary)
+                        )
+                        Column {
+                            Text(
+                                text = "Any Bluetooth Headset",
+                                color = VokeyTextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "Koi bhi Bluetooth headphone connect hone par start karein",
+                                color = VokeyTextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = VokeyBorder)
+
+                    if (bondedBluetoothDevices.isEmpty()) {
+                        Text(
+                            text = if (hasBluetoothConnectPermission) {
+                                "Koi paired Bluetooth device nahi mila. Phone Bluetooth Settings mein apna headphone pair karein."
+                            } else {
+                                "Paired devices dekhne ke liye pehle Bluetooth Connect permission grant karein."
+                            },
+                            color = VokeyTextSecondary,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    } else {
+                        bondedBluetoothDevices.forEach { device ->
+                            val isSelected = settings.autoStartBluetoothDeviceAddress.equals(
+                                device.address,
+                                ignoreCase = true
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        onUpdateSettings {
+                                            it.copy(
+                                                autoStartBluetoothDeviceAddress = device.address,
+                                                autoStartBluetoothDeviceName = device.name
+                                            )
+                                        }
+                                        showBluetoothDevicePicker = false
+                                    }
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        onUpdateSettings {
+                                            it.copy(
+                                                autoStartBluetoothDeviceAddress = device.address,
+                                                autoStartBluetoothDeviceName = device.name
+                                            )
+                                        }
+                                        showBluetoothDevicePicker = false
+                                    },
+                                    colors = RadioButtonDefaults.colors(selectedColor = VokeyPrimary)
+                                )
+                                Column {
+                                    Text(
+                                        text = device.name,
+                                        color = VokeyTextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Text(
+                                        text = device.address,
+                                        color = VokeyTextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (!hasBluetoothConnectPermission) {
+                            onRequestBluetoothPermission()
+                        } else {
+                            onRefreshBondedBluetoothDevices()
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (hasBluetoothConnectPermission) "Refresh" else "Grant Permission",
+                        color = VokeySecondary
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBluetoothDevicePicker = false }) {
+                    Text("Close", color = VokeyTextSecondary)
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -471,12 +633,24 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     SettingsToggleRow(
                         title = "Device & App Tools",
-                        subtitle = "Time/Date, Battery & Bluetooth status, aur installed apps open karna.",
+                        subtitle = "Time/Date, Battery & Bluetooth status, Bluetooth ON/OFF, aur installed apps open karna.",
                         checked = settings.enableDeviceTools,
                         onCheckedChange = { checked ->
                             onUpdateSettings { it.copy(enableDeviceTools = checked) }
                         }
                     )
+                    if (settings.enableDeviceTools && !hasOverlayPermission) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onRequestOverlayPermission,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Allow Background Popups (Display Over Other Apps)", fontSize = 12.sp)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     SettingsToggleRow(
                         title = "Auto-Memory Tools",
@@ -498,7 +672,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(6.dp))
                     SettingsToggleRow(
                         title = "Contacts & Voice Calling Tools",
-                        subtitle = "Filtered contact search (max 5 matches, no full-book dump) + direct call.",
+                        subtitle = "Filtered contact search (max 5 matches), direct call, aur call reject/end.",
                         checked = settings.enableCallingTools,
                         onCheckedChange = { checked ->
                             onUpdateSettings { it.copy(enableCallingTools = checked) }
@@ -798,6 +972,80 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Grant Bluetooth Connect Permission")
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = VokeyBorder)
+                Spacer(modifier = Modifier.height(8.dp))
+                SettingsToggleRow(
+                    title = "Auto-Start Listening on Bluetooth Connect",
+                    subtitle = "Selected Bluetooth headphone connect hone par agar listening OFF hai toh automatically start karein.",
+                    checked = settings.autoStartOnBluetoothConnect,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(autoStartOnBluetoothConnect = checked) }
+                        if (checked && !hasBluetoothConnectPermission) {
+                            onRequestBluetoothPermission()
+                        }
+                    }
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                SettingsToggleRow(
+                    title = "Auto-Stop Listening on Bluetooth Disconnect",
+                    subtitle = "Selected Bluetooth headphone disconnect hone par agar listening ON hai toh automatically band karein.",
+                    checked = settings.autoStopOnBluetoothDisconnect,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(autoStopOnBluetoothDisconnect = checked) }
+                        if (checked && !hasBluetoothConnectPermission) {
+                            onRequestBluetoothPermission()
+                        }
+                    }
+                )
+                if (settings.autoStartOnBluetoothConnect || settings.autoStopOnBluetoothDisconnect) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val targetLabel = when {
+                        settings.autoStartBluetoothDeviceName.isNotBlank() &&
+                            settings.autoStartBluetoothDeviceAddress.isNotBlank() ->
+                            "${settings.autoStartBluetoothDeviceName} (${settings.autoStartBluetoothDeviceAddress})"
+                        settings.autoStartBluetoothDeviceName.isNotBlank() ->
+                            settings.autoStartBluetoothDeviceName
+                        else -> "Any Bluetooth Headset"
+                    }
+                    Text(
+                        text = "Target Device: $targetLabel",
+                        color = VokeySecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            onRefreshBondedBluetoothDevices()
+                            showBluetoothDevicePicker = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Select Particular Bluetooth Device", fontSize = 12.sp)
+                    }
+                    if (settings.autoStartOnBluetoothConnect && !hasOverlayPermission) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Note: Android 14/15 par background se mic auto-start karne ke liye Display Over Other Apps allow karein (warna tap-to-start notification aayegi).",
+                            color = VokeyTextSecondary,
+                            fontSize = 11.sp
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        OutlinedButton(
+                            onClick = onRequestOverlayPermission,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Allow Background Auto-Start (Overlay)", fontSize = 12.sp)
+                        }
                     }
                 }
             }

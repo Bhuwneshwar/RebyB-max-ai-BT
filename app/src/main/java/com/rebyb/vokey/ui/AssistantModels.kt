@@ -105,6 +105,10 @@ data class AssistantSettings(
     val speechPitch: Float = 1.05f,
     val conversationMode: ConversationMode = ConversationMode.CONTINUOUS,
     val preferBluetoothAudio: Boolean = true,
+    val autoStartOnBluetoothConnect: Boolean = false,
+    val autoStopOnBluetoothDisconnect: Boolean = false,
+    val autoStartBluetoothDeviceAddress: String = "",
+    val autoStartBluetoothDeviceName: String = "",
     val preferOfflineSpeech: Boolean = false
 )
 

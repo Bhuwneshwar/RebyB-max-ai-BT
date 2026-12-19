@@ -384,6 +384,8 @@ private fun GroupEditorView(
     var targetPackage by remember { mutableStateOf(initialGroup.targetPackage) }
     var tools by remember { mutableStateOf(initialGroup.tools) }
     var editingTool by remember { mutableStateOf<IntentToolItem?>(null) }
+    var showPasteToolsDialog by remember { mutableStateOf(false) }
+    var importBanner by remember { mutableStateOf<String?>(null) }
 
     val buildDraftGroup = {
         initialGroup.copy(
@@ -408,6 +410,57 @@ private fun GroupEditorView(
                 if (idx >= 0) list[idx] = savedTool else list.add(savedTool)
                 tools = list
                 editingTool = null
+            }
+        )
+    }
+
+    if (showPasteToolsDialog) {
+        PasteToolSchemaDialog(
+            title = "Paste Tools JSON Schema",
+            hintText = "OpenAI ({\"type\":\"function\",...}), Gemini/Anthropic ({\"name\":...,\"parameters\":{...}}), array [...], ya Vokey tools JSON paste karein.",
+            placeholder = "{\n  \"name\": \"sendEmail\",\n  \"description\": \"Send an email\",\n  \"parameters\": {\n    \"type\": \"object\",\n    \"properties\": {\n      \"to\": {\"type\": \"string\", \"description\": \"Recipient\"}\n    },\n    \"required\": [\"to\"]\n  }\n}",
+            confirmLabel = "Parse & Add Tools",
+            onDismiss = { showPasteToolsDialog = false },
+            onParse = { rawJson ->
+                val result = ToolGroupValidator.parseToolsFromJsonSchema(rawJson)
+                result.fold(
+                    onSuccess = { parsed ->
+                        if (groupName.isBlank() && !parsed.suggestedGroupName.isNullOrBlank()) {
+                            groupName = parsed.suggestedGroupName
+                        }
+                        if (groupDesc.isBlank() && !parsed.suggestedGroupDescription.isNullOrBlank()) {
+                            groupDesc = parsed.suggestedGroupDescription
+                        }
+                        val merged = tools.toMutableList()
+                        var addedCount = 0
+                        var updatedCount = 0
+                        parsed.tools.forEach { incoming ->
+                            val existingIdx = merged.indexOfFirst {
+                                it.name.equals(incoming.name, ignoreCase = true)
+                            }
+                            if (existingIdx >= 0) {
+                                merged[existingIdx] = incoming.copy(id = merged[existingIdx].id)
+                                updatedCount++
+                            } else {
+                                merged.add(incoming)
+                                addedCount++
+                            }
+                        }
+                        tools = merged
+                        importBanner = buildString {
+                            append("JSON parsed: ")
+                            if (addedCount > 0) append("$addedCount added")
+                            if (addedCount > 0 && updatedCount > 0) append(", ")
+                            if (updatedCount > 0) append("$updatedCount updated")
+                            append(".")
+                        }
+                        showPasteToolsDialog = false
+                        null
+                    },
+                    onFailure = { err ->
+                        err.message ?: "JSON parse nahi ho paya."
+                    }
+                )
             }
         )
     }
@@ -441,17 +494,21 @@ private fun GroupEditorView(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        if (!testBanner.isNullOrBlank()) {
+        val activeBanner = testBanner?.takeIf { it.isNotBlank() } ?: importBanner
+        if (!activeBanner.isNullOrBlank()) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onDismissBanner),
+                    .clickable {
+                        onDismissBanner()
+                        importBanner = null
+                    },
                 shape = RoundedCornerShape(12.dp),
                 color = VokeySuccess.copy(alpha = 0.14f),
                 border = BorderStroke(1.dp, VokeySuccess.copy(alpha = 0.5f))
             ) {
                 Text(
-                    text = testBanner,
+                    text = activeBanner,
                     color = VokeyTextPrimary,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(12.dp)
@@ -516,26 +573,38 @@ private fun GroupEditorView(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Tools in Group (${tools.size})",
+                    text = "Tools (${tools.size})",
                     color = VokeyTextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold
                 )
-                OutlinedButton(
-                    onClick = {
-                        editingTool = IntentToolItem(
-                            id = UUID.randomUUID().toString(),
-                            name = "",
-                            description = ""
-                        )
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, VokeyPrimary),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add Tool", fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { showPasteToolsDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, VokeySecondary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("Paste JSON", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            editingTool = IntentToolItem(
+                                id = UUID.randomUUID().toString(),
+                                name = "",
+                                description = ""
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, VokeyPrimary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Add Tool", fontSize = 12.sp)
+                    }
                 }
             }
 
@@ -645,6 +714,53 @@ private fun ToolItemEditorDialog(
     var newParamDesc by remember { mutableStateOf("") }
     var newParamType by remember { mutableStateOf(ToolParamType.STRING) }
     var newParamRequired by remember { mutableStateOf(true) }
+    var editingParamIndex by remember { mutableStateOf<Int?>(null) }
+    var paramError by remember { mutableStateOf<String?>(null) }
+    var showPasteParamsDialog by remember { mutableStateOf(false) }
+
+    val resetParamForm = {
+        newParamName = ""
+        newParamDesc = ""
+        newParamType = ToolParamType.STRING
+        newParamRequired = true
+        editingParamIndex = null
+        paramError = null
+    }
+
+    if (showPasteParamsDialog) {
+        PasteToolSchemaDialog(
+            title = "Paste Parameters JSON Schema",
+            hintText = "JSON Schema object ({\"type\":\"object\",\"properties\":{...},\"required\":[...]}) ya tool JSON paste karein.",
+            placeholder = "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"recipient\": {\"type\": \"string\", \"description\": \"Contact\"},\n    \"count\": {\"type\": \"integer\", \"description\": \"Repeat\"}\n  },\n  \"required\": [\"recipient\"]\n}",
+            confirmLabel = "Import Params",
+            onDismiss = { showPasteParamsDialog = false },
+            onParse = { rawJson ->
+                val result = ToolGroupValidator.parseParamsFromJsonSchema(rawJson)
+                result.fold(
+                    onSuccess = { importedParams ->
+                        val merged = params.toMutableList()
+                        importedParams.forEach { incoming ->
+                            val existingIdx = merged.indexOfFirst {
+                                it.name.equals(incoming.name, ignoreCase = true)
+                            }
+                            if (existingIdx >= 0) {
+                                merged[existingIdx] = incoming
+                            } else {
+                                merged.add(incoming)
+                            }
+                        }
+                        params = merged
+                        resetParamForm()
+                        showPasteParamsDialog = false
+                        null
+                    },
+                    onFailure = { err ->
+                        err.message ?: "Parameters JSON parse nahi ho paya."
+                    }
+                )
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -683,53 +799,100 @@ private fun ToolItemEditorDialog(
                 )
 
                 HorizontalDivider(color = VokeyBorder)
-                Text(
-                    text = "Parameters (${params.size})",
-                    color = VokeyPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Parameters (${params.size})",
+                        color = VokeyPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(
+                        onClick = { showPasteParamsDialog = true },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text("Paste Schema", color = VokeySecondary, fontSize = 11.sp)
+                    }
+                }
 
                 params.forEachIndexed { index, param ->
-                    Row(
+                    val isBeingEdited = editingParamIndex == index
+                    Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isBeingEdited) VokeyPrimary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = if (isBeingEdited) BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.5f)) else null
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "${param.name} (${param.type.label})",
-                                color = VokeyTextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            if (param.description.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = param.description,
-                                    color = VokeyTextSecondary,
+                                    text = "${param.name} (${param.type.label})",
+                                    color = VokeyTextPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (param.description.isNotBlank()) {
+                                    Text(
+                                        text = param.description,
+                                        color = VokeyTextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            TextButton(
+                                onClick = {
+                                    params = params.toMutableList().also {
+                                        it[index] = param.copy(required = !param.required)
+                                    }
+                                    if (editingParamIndex == index) {
+                                        newParamRequired = !param.required
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (param.required) "Required" else "Optional",
+                                    color = if (param.required) VokeyPrimary else VokeyTextSecondary,
                                     fontSize = 11.sp
                                 )
                             }
-                        }
-                        TextButton(
-                            onClick = {
-                                params = params.toMutableList().also {
-                                    it[index] = param.copy(required = !param.required)
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = if (param.required) "Required" else "Optional",
-                                color = if (param.required) VokeyPrimary else VokeyTextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                        TextButton(
-                            onClick = { params = params.filterIndexed { i, _ -> i != index } },
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                        ) {
-                            Text("X", color = VokeyDanger, fontSize = 11.sp)
+                            TextButton(
+                                onClick = {
+                                    editingParamIndex = index
+                                    newParamName = param.name
+                                    newParamDesc = param.description
+                                    newParamType = param.type
+                                    newParamRequired = param.required
+                                    paramError = null
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("Edit", color = VokeySecondary, fontSize = 11.sp)
+                            }
+                            TextButton(
+                                onClick = {
+                                    val currentEdit = editingParamIndex
+                                    params = params.filterIndexed { i, _ -> i != index }
+                                    if (currentEdit != null) {
+                                        when {
+                                            currentEdit == index -> resetParamForm()
+                                            currentEdit > index -> editingParamIndex = currentEdit - 1
+                                        }
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("X", color = VokeyDanger, fontSize = 11.sp)
+                            }
                         }
                     }
                 }
@@ -737,16 +900,41 @@ private fun ToolItemEditorDialog(
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = VokeySurfaceElevated,
-                    border = BorderStroke(1.dp, VokeyBorder)
+                    border = BorderStroke(
+                        1.dp,
+                        if (editingParamIndex != null) VokeySecondary.copy(alpha = 0.7f) else VokeyBorder
+                    )
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Add Parameter", color = VokeySecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = if (editingParamIndex != null) "Edit Parameter" else "Add Parameter",
+                                color = VokeySecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (editingParamIndex != null) {
+                                TextButton(
+                                    onClick = resetParamForm,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Cancel", color = VokeyTextSecondary, fontSize = 11.sp)
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = newParamName,
-                            onValueChange = { newParamName = it },
+                            onValueChange = {
+                                newParamName = it
+                                paramError = null
+                            },
                             label = { Text("Param Name (e.g. recipient)") },
                             singleLine = true,
                             colors = groupFieldColors(),
@@ -794,29 +982,57 @@ private fun ToolItemEditorDialog(
                                 )
                             )
                         }
+                        if (!paramError.isNullOrBlank()) {
+                            Text(
+                                text = paramError.orEmpty(),
+                                color = VokeyDanger,
+                                fontSize = 11.sp
+                            )
+                        }
                         OutlinedButton(
                             onClick = {
                                 val cleanParam = ToolGroupValidator.sanitizeParamName(newParamName)
-                                if (cleanParam.isNotEmpty() &&
-                                    params.none { it.name.equals(cleanParam, ignoreCase = true) }
-                                ) {
-                                    params = params + IntentToolParam(
-                                        name = cleanParam,
-                                        type = newParamType,
-                                        description = newParamDesc.trim(),
-                                        required = newParamRequired
-                                    )
-                                    newParamName = ""
-                                    newParamDesc = ""
-                                    newParamRequired = true
+                                val editIdx = editingParamIndex
+                                val duplicateExists = params.withIndex().any { (i, existing) ->
+                                    i != editIdx && existing.name.equals(cleanParam, ignoreCase = true)
+                                }
+                                when {
+                                    cleanParam.isEmpty() -> {
+                                        paramError = "Valid parameter name likhein (letters, numbers, _)."
+                                    }
+                                    duplicateExists -> {
+                                        paramError = "'$cleanParam' naam ka parameter pehle se maujood hai."
+                                    }
+                                    else -> {
+                                        val builtParam = IntentToolParam(
+                                            name = cleanParam,
+                                            type = newParamType,
+                                            description = newParamDesc.trim(),
+                                            required = newParamRequired
+                                        )
+                                        if (editIdx != null && editIdx in params.indices) {
+                                            params = params.toMutableList().also { it[editIdx] = builtParam }
+                                        } else {
+                                            params = params + builtParam
+                                        }
+                                        resetParamForm()
+                                    }
                                 }
                             },
                             shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, VokeyPrimary),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                            border = BorderStroke(
+                                1.dp,
+                                if (editingParamIndex != null) VokeySecondary else VokeyPrimary
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (editingParamIndex != null) VokeySecondary else VokeyPrimary
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("+ Add Param", fontSize = 12.sp)
+                            Text(
+                                text = if (editingParamIndex != null) "Save Param" else "+ Add Param",
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }
@@ -838,6 +1054,84 @@ private fun ToolItemEditorDialog(
                 )
             ) {
                 Text("Save Tool")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = VokeyTextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun PasteToolSchemaDialog(
+    title: String,
+    hintText: String,
+    placeholder: String,
+    confirmLabel: String,
+    onDismiss: () -> Unit,
+    onParse: (String) -> String?
+) {
+    var jsonText by remember { mutableStateOf("") }
+    var parseError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = VokeySurface,
+        titleContentColor = VokeyTextPrimary,
+        textContentColor = VokeyTextPrimary,
+        title = {
+            Text(text = title, fontWeight = FontWeight.Bold)
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = hintText,
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = {
+                        jsonText = it
+                        parseError = null
+                    },
+                    label = { Text("Tool JSON Schema") },
+                    placeholder = { Text(placeholder, fontSize = 11.sp) },
+                    minLines = 7,
+                    maxLines = 14,
+                    colors = groupFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (!parseError.isNullOrBlank()) {
+                    Text(
+                        text = parseError.orEmpty(),
+                        color = VokeyDanger,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val error = onParse(jsonText)
+                    if (!error.isNullOrBlank()) {
+                        parseError = error
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = VokeyPrimary,
+                    contentColor = Color(0xFF04131D)
+                )
+            ) {
+                Text(confirmLabel)
             }
         },
         dismissButton = {

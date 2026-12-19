@@ -54,6 +54,15 @@ data class IntentToolGroup(
 )
 
 /**
+ * Result of parsing pasted JSON tool definitions into [IntentToolItem]s.
+ */
+data class ToolSchemaParseResult(
+    val suggestedGroupName: String? = null,
+    val suggestedGroupDescription: String? = null,
+    val tools: List<IntentToolItem>
+)
+
+/**
  * Pure Kotlin validation and identifier helpers for Intent Tool Groups (JVM test-safe).
  */
 object ToolGroupValidator {
@@ -63,11 +72,13 @@ object ToolGroupValidator {
         "get_current_datetime",
         "get_device_status",
         "open_app",
+        "set_bluetooth",
         "remember_fact",
         "forget_fact",
         "trigger_automation",
         "search_contact",
-        "call_phone_number"
+        "call_phone_number",
+        "reject_call"
     )
 
     /**
@@ -195,6 +206,428 @@ object ToolGroupValidator {
                 )
             )
         )
+    }
+
+    /**
+     * Parses pasted JSON tool definitions (OpenAI tool schema, Gemini/Anthropic function schema,
+     * RebyB Vokey group/tool JSON, or arrays thereof) into [IntentToolItem]s.
+     */
+    fun parseToolsFromJsonSchema(rawJson: String): Result<ToolSchemaParseResult> {
+        val cleaned = stripMarkdownFences(rawJson)
+        if (cleaned.isBlank()) {
+            return Result.failure(IllegalArgumentException("JSON schema khali hai. Pehle JSON paste karein."))
+        }
+
+        val parsed = try {
+            SimpleJsonParser(cleaned).parse()
+        } catch (ex: Exception) {
+            return Result.failure(IllegalArgumentException("Invalid JSON: ${ex.message ?: "parse error"}"))
+        }
+
+        var suggestedGroupName: String? = null
+        var suggestedGroupDesc: String? = null
+        val rawToolObjects = mutableListOf<Map<String, Any?>>()
+
+        when (parsed) {
+            is List<*> -> {
+                parsed.forEach { item ->
+                    val obj = item as? Map<*, *> ?: return Result.failure(
+                        IllegalArgumentException("JSON array ke andar har item object {} hona chahiye.")
+                    )
+                    @Suppress("UNCHECKED_CAST")
+                    rawToolObjects.add(obj as Map<String, Any?>)
+                }
+            }
+
+            is Map<*, *> -> {
+                @Suppress("UNCHECKED_CAST")
+                val root = parsed as Map<String, Any?>
+                val toolsArr = (root["tools"] as? List<*>) ?: (root["functionDeclarations"] as? List<*>)
+                if (toolsArr != null) {
+                    suggestedGroupName = (root["group_name"] as? String)
+                        ?: (root["groupName"] as? String)
+                        ?: (root["name"] as? String)
+                    suggestedGroupDesc = (root["description"] as? String)
+                        ?: (root["group_description"] as? String)
+                    toolsArr.forEach { item ->
+                        val obj = item as? Map<*, *> ?: return Result.failure(
+                            IllegalArgumentException("'tools' array ke andar har item object {} hona chahiye.")
+                        )
+                        @Suppress("UNCHECKED_CAST")
+                        rawToolObjects.add(obj as Map<String, Any?>)
+                    }
+                } else if (root["function"] is Map<*, *> || root.containsKey("name") || root.containsKey("tool_name")) {
+                    rawToolObjects.add(root)
+                } else {
+                    return Result.failure(
+                        IllegalArgumentException("Tool 'name'/'tool_name' ya 'tools'/'functionDeclarations' array nahi mila.")
+                    )
+                }
+            }
+
+            else -> {
+                return Result.failure(IllegalArgumentException("Root JSON object {} ya array [] hona chahiye."))
+            }
+        }
+
+        if (rawToolObjects.isEmpty()) {
+            return Result.failure(IllegalArgumentException("JSON mein koi tool definition nahi mili."))
+        }
+
+        val parsedTools = rawToolObjects.mapIndexed { idx, obj ->
+            parseSingleToolObject(obj, idx + 1).getOrElse { err ->
+                return Result.failure(err)
+            }
+        }.distinctBy { it.name.lowercase(Locale.ROOT) }
+
+        return Result.success(
+            ToolSchemaParseResult(
+                suggestedGroupName = suggestedGroupName?.trim()?.takeIf { it.isNotEmpty() },
+                suggestedGroupDescription = suggestedGroupDesc?.trim()?.takeIf { it.isNotEmpty() },
+                tools = parsedTools
+            )
+        )
+    }
+
+    /**
+     * Parses a JSON Schema object (`{"type":"object","properties":{...},"required":[...]}`),
+     * Vokey `params` array, or single tool JSON into [IntentToolParam]s.
+     */
+    fun parseParamsFromJsonSchema(rawJson: String): Result<List<IntentToolParam>> {
+        val cleaned = stripMarkdownFences(rawJson)
+        if (cleaned.isBlank()) {
+            return Result.failure(IllegalArgumentException("JSON schema khali hai."))
+        }
+        val parsed = try {
+            SimpleJsonParser(cleaned).parse()
+        } catch (ex: Exception) {
+            return Result.failure(IllegalArgumentException("Invalid JSON: ${ex.message ?: "parse error"}"))
+        }
+
+        return when (parsed) {
+            is List<*> -> {
+                val params = extractVokeyParamsList(parsed)
+                if (params.isEmpty()) {
+                    Result.failure(IllegalArgumentException("Array mein valid parameter objects nahi mile."))
+                } else {
+                    Result.success(params)
+                }
+            }
+
+            is Map<*, *> -> {
+                @Suppress("UNCHECKED_CAST")
+                val root = parsed as Map<String, Any?>
+                val unwrapped = (root["function"] as? Map<*, *>)?.let {
+                    @Suppress("UNCHECKED_CAST")
+                    it as Map<String, Any?>
+                } ?: root
+
+                val params = extractParamsFromObject(unwrapped)
+                if (params == null) {
+                    Result.failure(
+                        IllegalArgumentException("JSON mein 'properties', 'parameters', 'input_schema', ya 'params' nahi mila.")
+                    )
+                } else {
+                    Result.success(params)
+                }
+            }
+
+            else -> Result.failure(IllegalArgumentException("JSON object {} ya array [] hona chahiye."))
+        }
+    }
+
+    private fun parseSingleToolObject(obj: Map<String, Any?>, index: Int): Result<IntentToolItem> {
+        @Suppress("UNCHECKED_CAST")
+        val target = (obj["function"] as? Map<String, Any?>) ?: obj
+        val rawName = (target["name"] as? String)
+            ?: (target["tool_name"] as? String)
+            ?: (target["toolName"] as? String)
+        if (rawName.isNullOrBlank()) {
+            return Result.failure(IllegalArgumentException("Tool #$index mein 'name' ya 'tool_name' missing hai."))
+        }
+
+        val cleanName = sanitizeIdentifier(rawName, "customTool$index")
+        val description = ((target["description"] as? String) ?: "").trim()
+        val params = extractParamsFromObject(target).orEmpty()
+
+        return Result.success(
+            IntentToolItem(
+                name = cleanName,
+                description = description,
+                params = params
+            )
+        )
+    }
+
+    private fun extractParamsFromObject(obj: Map<String, Any?>): List<IntentToolParam>? {
+        val vokeyParams = obj["params"] as? List<*>
+        if (vokeyParams != null) {
+            return extractVokeyParamsList(vokeyParams)
+        }
+
+        val schemaCandidate = obj["parameters"]
+            ?: obj["input_schema"]
+            ?: obj["inputSchema"]
+            ?: if (obj.containsKey("properties")) obj else null
+
+        val schemaObj: Map<*, *>? = when (schemaCandidate) {
+            is Map<*, *> -> schemaCandidate
+            is String -> runCatching { SimpleJsonParser(schemaCandidate).parse() as? Map<*, *> }.getOrNull()
+            else -> null
+        }
+
+        if (schemaObj == null) {
+            return if (obj.containsKey("name") || obj.containsKey("tool_name")) emptyList() else null
+        }
+
+        val properties = schemaObj["properties"] as? Map<*, *> ?: return emptyList()
+        val requiredNames = (schemaObj["required"] as? List<*>)
+            ?.mapNotNull { (it as? String)?.trim()?.lowercase(Locale.ROOT) }
+            ?.toSet()
+            ?: emptySet()
+
+        val result = mutableListOf<IntentToolParam>()
+        properties.forEach { (rawKey, rawSpec) ->
+            val keyStr = rawKey as? String ?: return@forEach
+            val cleanParamName = sanitizeParamName(keyStr)
+            if (cleanParamName.isEmpty()) return@forEach
+
+            val spec = rawSpec as? Map<*, *>
+            val type = mapSchemaType(spec?.get("type"))
+            val rawDesc = (spec?.get("description") as? String)?.trim().orEmpty()
+            val enumValues = (spec?.get("enum") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+            val descWithEnum = when {
+                rawDesc.isNotEmpty() -> rawDesc
+                enumValues.isNotEmpty() -> "Allowed values: ${enumValues.joinToString(", ")}"
+                else -> ""
+            }
+            val explicitReq = spec?.get("required") as? Boolean
+            val isRequired = explicitReq ?: (keyStr.trim().lowercase(Locale.ROOT) in requiredNames)
+
+            result.add(
+                IntentToolParam(
+                    name = cleanParamName,
+                    type = type,
+                    description = descWithEnum,
+                    required = isRequired
+                )
+            )
+        }
+        return result.distinctBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    private fun extractVokeyParamsList(rawList: List<*>): List<IntentToolParam> {
+        return rawList.mapNotNull { item ->
+            val pObj = item as? Map<*, *> ?: return@mapNotNull null
+            val rawName = pObj["name"] as? String ?: return@mapNotNull null
+            val cleanName = sanitizeParamName(rawName)
+            if (cleanName.isEmpty()) return@mapNotNull null
+            IntentToolParam(
+                name = cleanName,
+                type = mapSchemaType(pObj["type"]),
+                description = (pObj["description"] as? String)?.trim().orEmpty(),
+                required = (pObj["required"] as? Boolean) ?: true
+            )
+        }.distinctBy { it.name.lowercase(Locale.ROOT) }
+    }
+
+    private fun mapSchemaType(rawType: Any?): ToolParamType {
+        val typeString = when (rawType) {
+            is String -> rawType
+            is List<*> -> rawType.firstOrNull {
+                it is String && !it.equals("null", ignoreCase = true)
+            } as? String
+            else -> null
+        }?.trim()?.lowercase(Locale.ROOT)
+
+        return when (typeString) {
+            "number", "integer", "int", "float", "double", "long" -> ToolParamType.NUMBER
+            "boolean", "bool" -> ToolParamType.BOOLEAN
+            else -> ToolParamType.STRING
+        }
+    }
+
+    private fun stripMarkdownFences(raw: String): String {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("```")) return trimmed
+        val firstNewline = trimmed.indexOf('\n')
+        val withoutStart = if (firstNewline >= 0) trimmed.substring(firstNewline + 1) else trimmed.removePrefix("```")
+        val endFence = withoutStart.lastIndexOf("```")
+        return (if (endFence >= 0) withoutStart.substring(0, endFence) else withoutStart).trim()
+    }
+
+    /**
+     * Minimal pure-Kotlin JSON parser so schema parsing runs identically on Android and JVM tests.
+     */
+    private class SimpleJsonParser(private val input: String) {
+        private var pos = 0
+
+        fun parse(): Any? {
+            skipWhitespace()
+            val value = parseValue()
+            skipWhitespace()
+            if (pos < input.length) {
+                throw IllegalArgumentException("Unexpected trailing character '${input[pos]}' at index $pos")
+            }
+            return value
+        }
+
+        private fun parseValue(): Any? {
+            skipWhitespace()
+            if (pos >= input.length) throw IllegalArgumentException("Unexpected end of JSON")
+            return when (val ch = input[pos]) {
+                '{' -> parseObject()
+                '[' -> parseArray()
+                '"' -> parseString()
+                't', 'f' -> parseBoolean()
+                'n' -> parseNull()
+                '-', in '0'..'9' -> parseNumber()
+                else -> throw IllegalArgumentException("Unexpected char '$ch' at index $pos")
+            }
+        }
+
+        private fun parseObject(): Map<String, Any?> {
+            pos++ // '{'
+            val map = linkedMapOf<String, Any?>()
+            skipWhitespace()
+            if (peek('}')) {
+                pos++
+                return map
+            }
+            while (true) {
+                skipWhitespace()
+                if (!peek('"')) throw IllegalArgumentException("Expected string key at index $pos")
+                val key = parseString()
+                skipWhitespace()
+                expect(':')
+                val value = parseValue()
+                map[key] = value
+                skipWhitespace()
+                when {
+                    peek(',') -> pos++
+                    peek('}') -> {
+                        pos++
+                        return map
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or '}' at index $pos")
+                }
+            }
+        }
+
+        private fun parseArray(): List<Any?> {
+            pos++ // '['
+            val list = mutableListOf<Any?>()
+            skipWhitespace()
+            if (peek(']')) {
+                pos++
+                return list
+            }
+            while (true) {
+                list.add(parseValue())
+                skipWhitespace()
+                when {
+                    peek(',') -> pos++
+                    peek(']') -> {
+                        pos++
+                        return list
+                    }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' at index $pos")
+                }
+            }
+        }
+
+        private fun parseString(): String {
+            pos++ // '"'
+            val sb = StringBuilder()
+            while (pos < input.length) {
+                val ch = input[pos++]
+                when (ch) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        if (pos >= input.length) throw IllegalArgumentException("Unterminated escape")
+                        when (val esc = input[pos++]) {
+                            '"', '\\', '/' -> sb.append(esc)
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (pos + 4 > input.length) throw IllegalArgumentException("Invalid unicode escape")
+                                val hex = input.substring(pos, pos + 4)
+                                sb.append(hex.toInt(16).toChar())
+                                pos += 4
+                            }
+                            else -> throw IllegalArgumentException("Invalid escape '\\$esc'")
+                        }
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            throw IllegalArgumentException("Unterminated string literal")
+        }
+
+        private fun parseBoolean(): Boolean {
+            return if (input.startsWith("true", pos)) {
+                pos += 4
+                true
+            } else if (input.startsWith("false", pos)) {
+                pos += 5
+                false
+            } else {
+                throw IllegalArgumentException("Invalid boolean at index $pos")
+            }
+        }
+
+        private fun parseNull(): Any? {
+            if (input.startsWith("null", pos)) {
+                pos += 4
+                return null
+            }
+            throw IllegalArgumentException("Invalid null literal at index $pos")
+        }
+
+        private fun parseNumber(): Number {
+            val start = pos
+            if (input[pos] == '-') pos++
+            if (pos >= input.length || input[pos] !in '0'..'9') {
+                throw IllegalArgumentException("Invalid number at index $start")
+            }
+            while (pos < input.length && input[pos] in '0'..'9') pos++
+            var isFloat = false
+            if (pos < input.length && input[pos] == '.') {
+                isFloat = true
+                pos++
+                if (pos >= input.length || input[pos] !in '0'..'9') {
+                    throw IllegalArgumentException("Invalid decimal at index $start")
+                }
+                while (pos < input.length && input[pos] in '0'..'9') pos++
+            }
+            if (pos < input.length && (input[pos] == 'e' || input[pos] == 'E')) {
+                isFloat = true
+                pos++
+                if (pos < input.length && (input[pos] == '+' || input[pos] == '-')) pos++
+                if (pos >= input.length || input[pos] !in '0'..'9') {
+                    throw IllegalArgumentException("Invalid exponent at index $start")
+                }
+                while (pos < input.length && input[pos] in '0'..'9') pos++
+            }
+            val raw = input.substring(start, pos)
+            return if (isFloat) raw.toDouble() else raw.toLong()
+        }
+
+        private fun skipWhitespace() {
+            while (pos < input.length && input[pos].isWhitespace()) pos++
+        }
+
+        private fun peek(expected: Char): Boolean = pos < input.length && input[pos] == expected
+
+        private fun expect(expected: Char) {
+            if (pos >= input.length || input[pos] != expected) {
+                throw IllegalArgumentException("Expected '$expected' at index $pos")
+            }
+            pos++
+        }
     }
 }
 

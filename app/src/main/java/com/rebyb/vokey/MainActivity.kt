@@ -26,6 +26,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.rebyb.vokey.ai.AIClient
 import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.audio.BondedBluetoothDevice
+import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.service.VoiceAssistantService
 import com.rebyb.vokey.service.VoiceServiceState
 import com.rebyb.vokey.ui.AssistantScreen
@@ -63,6 +65,8 @@ class MainActivity : ComponentActivity() {
     private val hasCallingPermissionsFlow = MutableStateFlow(false)
     private val hasCallScreeningRoleFlow = MutableStateFlow(false)
     private val hasCallControlPermissionsFlow = MutableStateFlow(false)
+    private val hasOverlayPermissionFlow = MutableStateFlow(false)
+    private val bondedBluetoothDevicesFlow = MutableStateFlow<List<BondedBluetoothDevice>>(emptyList())
     private val serviceStateFlow = MutableStateFlow(VoiceServiceState())
 
     private var boundService: VoiceAssistantService? = null
@@ -100,10 +104,13 @@ class MainActivity : ComponentActivity() {
         hasCallingPermissionsFlow.value = checkCallingPermissions()
         hasCallScreeningRoleFlow.value = checkCallScreeningRole()
         hasCallControlPermissionsFlow.value = checkCallControlPermissions()
+        hasOverlayPermissionFlow.value = Settings.canDrawOverlays(this)
+        bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
         aiClient = AIClient(
             memoryManager = app.memoryManager,
             toolExecutor = app.aiToolExecutor
         )
+        handleAutoStartIntent(intent)
 
         setContent {
             RebyBVokeyTheme {
@@ -120,6 +127,8 @@ class MainActivity : ComponentActivity() {
                 val hasCallingPermissions by hasCallingPermissionsFlow.collectAsState()
                 val hasCallScreeningRole by hasCallScreeningRoleFlow.collectAsState()
                 val hasCallControlPermissions by hasCallControlPermissionsFlow.collectAsState()
+                val hasOverlayPermission by hasOverlayPermissionFlow.collectAsState()
+                val bondedBluetoothDevices by bondedBluetoothDevicesFlow.collectAsState()
 
                 var destination by remember { mutableStateOf(AppDestination.ASSISTANT) }
                 var askedOptionalPermissions by remember { mutableStateOf(false) }
@@ -171,6 +180,7 @@ class MainActivity : ComponentActivity() {
                 ) { granted ->
                     hasBtPermissionFlow.value = granted
                     app.bluetoothAudioManager.refreshStatus()
+                    bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
                 }
 
                 val zipPickerLauncher = rememberLauncherForActivityResult(
@@ -265,6 +275,7 @@ class MainActivity : ComponentActivity() {
                                 boundService?.refreshTtsVoices()
                                 app.wakeWordModelManager.refreshState()
                                 app.bluetoothAudioManager.refreshStatus()
+                                bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
                                 destination = AppDestination.SETTINGS
                             }
                         )
@@ -279,6 +290,8 @@ class MainActivity : ComponentActivity() {
                             hasCallingPermissions = hasCallingPermissions,
                             hasCallScreeningRole = hasCallScreeningRole,
                             hasCallControlPermissions = hasCallControlPermissions,
+                            hasOverlayPermission = hasOverlayPermission,
+                            bondedBluetoothDevices = bondedBluetoothDevices,
                             toolGroupCount = toolGroups.size,
                             wakeWordModelState = wakeWordModelState,
                             availableVoices = serviceState.availableVoices,
@@ -340,6 +353,12 @@ class MainActivity : ComponentActivity() {
                                         Manifest.permission.READ_PHONE_STATE
                                     )
                                 )
+                            },
+                            onRequestOverlayPermission = {
+                                openOverlayPermissionSettings()
+                            },
+                            onRefreshBondedBluetoothDevices = {
+                                bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
                             },
                             onDownloadWakeModel = {
                                 app.wakeWordModelManager.downloadDefaultModel()
@@ -409,9 +428,29 @@ class MainActivity : ComponentActivity() {
         hasCallingPermissionsFlow.value = checkCallingPermissions()
         hasCallScreeningRoleFlow.value = checkCallScreeningRole()
         hasCallControlPermissionsFlow.value = checkCallControlPermissions()
+        hasOverlayPermissionFlow.value = Settings.canDrawOverlays(this)
+        bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
         app.bluetoothAudioManager.refreshStatus()
         if (granted) {
             boundService?.clearError()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAutoStartIntent(intent)
+    }
+
+    private fun handleAutoStartIntent(intent: Intent?) {
+        val shouldStart = intent?.getBooleanExtra(
+            BluetoothAutoStartCoordinator.EXTRA_AUTO_START_LISTENING,
+            false
+        ) == true
+        if (!shouldStart) return
+        intent?.removeExtra(BluetoothAutoStartCoordinator.EXTRA_AUTO_START_LISTENING)
+        if (checkMicPermission()) {
+            startVoiceForegroundService()
         }
     }
 
@@ -513,5 +552,14 @@ class MainActivity : ComponentActivity() {
             data = Uri.fromParts("package", packageName, null)
         }
         runCatching { startActivity(intent) }
+    }
+
+    private fun openOverlayPermissionSettings() {
+        val intent = Intent(
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            Uri.parse("package:$packageName")
+        )
+        runCatching { startActivity(intent) }
+            .onFailure { openAppPermissionSettings() }
     }
 }

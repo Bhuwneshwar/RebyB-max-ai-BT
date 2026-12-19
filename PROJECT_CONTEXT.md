@@ -71,21 +71,22 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | --- | --- |
 | `RebyBVokeyApp.kt` | Application singleton container for managers and Bluetooth monitoring. |
 | `MainActivity.kt` | Compose UI host, permission launchers, service binding, AI connection test trigger. |
-| `service/VoiceAssistantService.kt` | Foreground `microphone` service, notification + Stop action, `PARTIAL_WAKE_LOCK`, full voice/AI/TTS/standby state machine, and Bluetooth incoming-call voice announcement/decision loop. |
+| `service/VoiceAssistantService.kt` | Foreground `microphone` service, non-dismissible active notification (`FLAG_NO_CLEAR` + `ACTION_RESTORE_NOTIFICATION`), `PARTIAL_WAKE_LOCK`, full voice/AI/TTS/standby state machine, BT auto-start/stop flags, and Bluetooth incoming-call voice announcement/decision loop. |
 | `service/VokeyCallScreeningService.kt` | `CallScreeningService` (`ROLE_CALL_SCREENING`): checks if a Bluetooth headset is connected, silences ringtone (`setSilenceCall`), resolves caller name, and triggers `VoiceAssistantService` announcement. |
 | `wakeword/WakeWordModelManager.kt` | Downloads (`vosk-model-small-en-in-0.4.zip`, ~36 MB) or imports ZIP into `filesDir/models/wakeword` with Zip-Slip protection & validation (`am/final.mdl`, `conf/mfcc.conf`). |
 | `wakeword/WakeWordDetector.kt` | `AudioRecord` + Vosk grammar keyword spotter, RMS metering, sensitivity mapping, deadlock-free stop & mic release. |
 | `speech/SpeechRecognizerManager.kt` | Main-Looper `SpeechRecognizer` wrapper (standard + Android 12+ `createOnDeviceSpeechRecognizer`), live partial transcripts, RMS level, Hinglish error mapping. |
 | `speech/TextToSpeechManager.kt` | `TextToSpeech` wrapper with female `hi-IN` scoring, rate/pitch control, `AudioManagerController` focus, `enqueueCompletionMarker`, immediate `stop()` interruption. |
 | `speech/ActivationSoundPlayer.kt` | Non-blocking `ToneGenerator` chime on wake-word detection. |
-| `audio/BluetoothAudioManager.kt` | Separately inspects `GET_DEVICES_INPUTS` and `GET_DEVICES_OUTPUTS` (never assumes output implies mic); routes HFP/SCO & LE Audio via `setCommunicationDevice` (API 31+) or SCO fallback; auto-switches on connect/disconnect; restores `MODE_NORMAL`. |
+| `audio/BluetoothAudioManager.kt` | Separately inspects `GET_DEVICES_INPUTS` and `GET_DEVICES_OUTPUTS`; routes HFP/SCO & LE Audio via `setCommunicationDevice` (API 31+) or SCO fallback; exposes bonded devices; emits connect/disconnect callbacks. |
+| `audio/BluetoothAutoStartReceiver.kt` | Manifest receiver & `BluetoothAutoStartCoordinator` + `BluetoothDeviceMatcher`: auto-starts listening when a target Bluetooth headphone connects (with Android 14/15 tap-to-start notification fallback) and auto-stops when it disconnects (toggle-gated). |
 | `audio/AudioManagerController.kt` | Selects `USAGE_VOICE_COMMUNICATION` vs `USAGE_ASSISTANT` `AudioAttributes` and manages `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`. |
 | `ai/AIProvider.kt` | `OpenAICompatibleProvider` (SSE + tool_calls streaming) and `GeminiNativeProvider` (`:generateContent` + functionDeclarations/functionCall), with 15s/35s timeouts and HTTP status mapping. |
 | `ai/AIClient.kt` | Provider router, custom system prompt + long-term memory injection, tool-calling execution loop (with HTTP 400 fallback), configurable temperature/context turns, 2-retry transient backoff, and `testConnection()`. |
 | `ai/MemoryManager.kt` | Persistent long-term user facts (`SharedPreferences` `"rebyb_vokey_memory"`, max 50 items) injected into AI system prompt and manageable via UI or AI tools. |
-| `ai/AIToolRegistry.kt` | `AndroidAIToolExecutor`: on-device tools (`get_current_datetime`, `get_device_status`, `open_app`, `remember_fact`, `forget_fact`, `trigger_automation`, `search_contact`, `call_phone_number`, plus dynamic MCP-style Tool Group discovery and `execute_group_tool` MacroDroid broadcaster). |
-| `ai/ToolGroupManager.kt` | User-defined MCP-style `IntentToolGroup` → `IntentToolItem` → `IntentToolParam` (required/optional) CRUD, JSON persistence (`rebyb_vokey_tool_groups`), identifier sanitization, and required-param validation. |
-| `ui/ToolGroupsScreen.kt` | Dark Compose UI for creating, editing, saving, toggling, and test-broadcasting Intent Tool Groups, child tools, and required/optional parameters. |
+| `ai/AIToolRegistry.kt` | `AndroidAIToolExecutor`: on-device tools (`get_current_datetime`, `get_device_status`, `open_app`, `set_bluetooth`, `remember_fact`, `forget_fact`, `trigger_automation`, `search_contact`, `call_phone_number`, `reject_call`, plus dynamic MCP-style Tool Group discovery and `execute_group_tool`). |
+| `ai/ToolGroupManager.kt` | User-defined MCP-style `IntentToolGroup` → `IntentToolItem` → `IntentToolParam` CRUD, JSON persistence, identifier sanitization, pure-Kotlin JSON schema importer (OpenAI/Gemini/Anthropic/Vokey), and required-param validation. |
+| `ui/ToolGroupsScreen.kt` | Dark Compose UI for creating, editing, saving, toggling, importing JSON schemas, editing parameters, and test-broadcasting Intent Tool Groups. |
 | `ai/ContactsHelper.kt` | Filtered `ContactsContract` lookup (SQL `LIKE` + Devanagari transliteration/phonetic fallback, max 5 results) and `TelecomManager.placeCall` / `ACTION_CALL` / `ACTION_DIAL` outgoing call placement. |
 | `conversation/ConversationManager.kt` | Persists up to 100 chat turns as JSON in `SharedPreferences`. |
 | `conversation/VoiceCommandClassifier.kt` | Classifies `"Vokey sleep"`, `"Goodbye"`, and `"Stop listening"` phrases. |
@@ -102,7 +103,7 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 Declared in `app/src/main/AndroidManifest.xml`:
 - `RECORD_AUDIO`, `INTERNET`, `WAKE_LOCK`, `MODIFY_AUDIO_SETTINGS`
 - `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` (with `android:foregroundServiceType="microphone"` on `VoiceAssistantService`)
-- `POST_NOTIFICATIONS` (Android 13+)
+- `POST_NOTIFICATIONS` (Android 13+), `SYSTEM_ALERT_WINDOW` (optional background popup / auto-start exemption)
 - `BLUETOOTH`, `BLUETOOTH_ADMIN` (`maxSdkVersion="30"`), `BLUETOOTH_CONNECT` (Android 12+)
 - `<queries>` for `android.speech.RecognitionService` and `android.intent.action.TTS_SERVICE`
 
@@ -116,7 +117,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 - **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
 - **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
 - **Commands**:
-  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `ContactsHelperTest` 3 + `ToolGroupManagerTest` 3 + `VoiceCommandClassifierTest` 4 = 14/14 passing)
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 20/20 passing)
   - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
   - `bash ./build.sh release --offline` → builds & verifies release APK
 - **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
@@ -124,7 +125,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 ---
 
 ## 7. Current Status & Planned Next Work
-- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Foreground Notification + MCP-Style Intent Tool Groups + Bluetooth Incoming Call Announcer (`VokeyCallScreeningService` + `ACTION_CALL_DECISION` MacroDroid/TelecomManager decision handling).
+- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Non-Dismissible Active Notification + MCP-Style Intent Tool Groups (with Param Edit & JSON Schema Paste/Import) + Bluetooth Incoming Call Announcer + Built-in `reject_call` & `set_bluetooth` (MacroDroid intent + confirmed check / system popup fallback) + Particular Bluetooth Device Auto-Start & Auto-Stop toggles.
 - **Pending / Discussed Next Feature** *(not yet implemented)*: Dedicated Tasker Plugin Event (`com.joaomgcd:taskerpluginlibrary`) + Wake-Word (`"Max"`) Broadcast Intent trigger (`ACTION_WAKE_WORD_DETECTED`) — planned earlier and paused pending user confirmation.
 
 ---

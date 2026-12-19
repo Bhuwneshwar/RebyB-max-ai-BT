@@ -127,6 +127,10 @@ class SettingsManager(context: Context) {
             speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 1.05f),
             conversationMode = mode,
             preferBluetoothAudio = prefs.getBoolean(KEY_PREFER_BLUETOOTH, true),
+            autoStartOnBluetoothConnect = prefs.getBoolean(KEY_AUTO_START_BT_CONNECT, false),
+            autoStopOnBluetoothDisconnect = prefs.getBoolean(KEY_AUTO_STOP_BT_DISCONNECT, false),
+            autoStartBluetoothDeviceAddress = prefs.getString(KEY_AUTO_START_BT_ADDR, "") ?: "",
+            autoStartBluetoothDeviceName = prefs.getString(KEY_AUTO_START_BT_NAME, "") ?: "",
             preferOfflineSpeech = prefs.getBoolean(KEY_PREFER_OFFLINE_SPEECH, false)
         )
     }
@@ -158,6 +162,10 @@ class SettingsManager(context: Context) {
             .putFloat(KEY_SPEECH_PITCH, settings.speechPitch)
             .putString(KEY_CONVERSATION_MODE, settings.conversationMode.name)
             .putBoolean(KEY_PREFER_BLUETOOTH, settings.preferBluetoothAudio)
+            .putBoolean(KEY_AUTO_START_BT_CONNECT, settings.autoStartOnBluetoothConnect)
+            .putBoolean(KEY_AUTO_STOP_BT_DISCONNECT, settings.autoStopOnBluetoothDisconnect)
+            .putString(KEY_AUTO_START_BT_ADDR, settings.autoStartBluetoothDeviceAddress.trim())
+            .putString(KEY_AUTO_START_BT_NAME, settings.autoStartBluetoothDeviceName.trim())
             .putBoolean(KEY_PREFER_OFFLINE_SPEECH, settings.preferOfflineSpeech)
             .apply()
     }
@@ -189,6 +197,10 @@ class SettingsManager(context: Context) {
         private const val KEY_SPEECH_PITCH = "speech_pitch"
         private const val KEY_CONVERSATION_MODE = "conversation_mode"
         private const val KEY_PREFER_BLUETOOTH = "prefer_bluetooth_audio"
+        private const val KEY_AUTO_START_BT_CONNECT = "auto_start_bt_connect"
+        private const val KEY_AUTO_STOP_BT_DISCONNECT = "auto_stop_bt_disconnect"
+        private const val KEY_AUTO_START_BT_ADDR = "auto_start_bt_address"
+        private const val KEY_AUTO_START_BT_NAME = "auto_start_bt_name"
         private const val KEY_PREFER_OFFLINE_SPEECH = "prefer_offline_speech"
     }
 }

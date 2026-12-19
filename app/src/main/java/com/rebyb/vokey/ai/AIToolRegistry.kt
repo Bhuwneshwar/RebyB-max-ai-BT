@@ -1,9 +1,20 @@
 package com.rebyb.vokey.ai
 
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.BatteryManager
+import android.os.Build
+import android.provider.Settings
+import androidx.core.app.NotificationCompat
+import com.rebyb.vokey.R
+import com.rebyb.vokey.RebyBVokeyApp
 import com.rebyb.vokey.audio.BluetoothAudioManager
 import com.rebyb.vokey.ui.AssistantSettings
 import org.json.JSONArray
@@ -34,8 +45,10 @@ interface AIToolExecutor {
  * - get_current_datetime
  * - get_device_status (battery + Bluetooth headset status)
  * - open_app (launch installed Android apps)
+ * - set_bluetooth (turn Bluetooth ON or OFF)
  * - remember_fact / forget_fact (persistent AI memory)
  * - trigger_automation (broadcasts ACTION_AI_TOOL for MacroDroid / Tasker)
+ * - search_contact / call_phone_number / reject_call (contacts & call control)
  */
 class AndroidAIToolExecutor(
     context: Context,
@@ -76,6 +89,13 @@ class AndroidAIToolExecutor(
                         name = TOOL_OPEN_APP,
                         description = "Open an installed Android app on the phone by its display name.",
                         parametersJsonString = """{"type":"object","properties":{"app_name":{"type":"string","description":"App name such as WhatsApp, YouTube, Camera, Settings"}},"required":["app_name"]}"""
+                    )
+                )
+                add(
+                    AIToolSchema(
+                        name = TOOL_SET_BLUETOOTH,
+                        description = "Turn phone Bluetooth ON or OFF. Uses direct BluetoothAdapter on Android 12 and below; on Android 13+ dispatches MacroDroid/Tasker bluetooth_on/bluetooth_off broadcast or opens system Bluetooth prompt/settings.",
+                        parametersJsonString = """{"type":"object","properties":{"enabled":{"type":"boolean","description":"true to turn Bluetooth ON, false to turn Bluetooth OFF"}},"required":["enabled"]}"""
                     )
                 )
             }
@@ -122,6 +142,13 @@ class AndroidAIToolExecutor(
                         parametersJsonString = """{"type":"object","properties":{"phone_number":{"type":"string","description":"Phone number to dial"},"contact_name":{"type":"string","description":"Display name of the contact being called"}},"required":["phone_number"]}"""
                     )
                 )
+                add(
+                    AIToolSchema(
+                        name = TOOL_REJECT_CALL,
+                        description = "Reject an incoming ringing call or end the current ongoing phone call using TelecomManager (with MacroDroid/Tasker reject broadcast fallback).",
+                        parametersJsonString = EMPTY_OBJECT_SCHEMA
+                    )
+                )
             }
 
             if (settings.enableCustomToolGroups) {
@@ -157,6 +184,7 @@ class AndroidAIToolExecutor(
             TOOL_GET_DATETIME -> executeGetDateTime()
             TOOL_GET_DEVICE_STATUS -> executeGetDeviceStatus()
             TOOL_OPEN_APP -> executeOpenApp(args.optString("app_name", ""))
+            TOOL_SET_BLUETOOTH -> executeSetBluetooth(args.opt("enabled"))
             TOOL_REMEMBER_FACT -> executeRememberFact(args.optString("fact", ""))
             TOOL_FORGET_FACT -> executeForgetFact(args.optString("query", ""))
             TOOL_TRIGGER_AUTOMATION -> executeTriggerAutomation(
@@ -168,6 +196,7 @@ class AndroidAIToolExecutor(
                 phoneNumber = args.optString("phone_number", ""),
                 contactName = args.optString("contact_name", "")
             )
+            TOOL_REJECT_CALL -> executeRejectCall()
             TOOL_EXECUTE_GROUP_TOOL -> executeGroupTool(args)
             else -> {
                 val matchedGroup = toolGroupManager.findEnabledGroupByName(name)
@@ -272,6 +301,213 @@ class AndroidAIToolExecutor(
         }
     }
 
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    private fun executeSetBluetooth(rawEnabled: Any?): String {
+        val desiredEnabled = parseBooleanValue(rawEnabled)
+            ?: return JSONObject()
+                .put("ok", false)
+                .put("error", "Parameter 'enabled' (true/false) required hai.")
+                .toString()
+
+        val btManager = appContext.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter = btManager?.adapter
+            ?: return JSONObject()
+                .put("ok", false)
+                .put("error", "Is device par Bluetooth adapter available nahi hai.")
+                .toString()
+
+        if (!bluetoothAudioManager.hasBluetoothConnectPermission()) {
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "BLUETOOTH_CONNECT permission granted nahi hai. Settings mein Bluetooth permission grant karein.")
+                .toString()
+        }
+
+        val currentlyEnabled = runCatching { adapter.isEnabled }.getOrDefault(false)
+        if (currentlyEnabled == desiredEnabled) {
+            return JSONObject()
+                .put("ok", true)
+                .put("enabled", desiredEnabled)
+                .put("mode", "already_in_state")
+                .put("message", "Bluetooth pehle se ${if (desiredEnabled) "ON" else "OFF"} hai.")
+                .toString()
+        }
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            val toggled = runCatching {
+                if (desiredEnabled) adapter.enable() else adapter.disable()
+            }.getOrDefault(false)
+            if (toggled) {
+                bluetoothAudioManager.refreshStatus()
+                return JSONObject()
+                    .put("ok", true)
+                    .put("enabled", desiredEnabled)
+                    .put("mode", "direct_adapter")
+                    .put("message", "Bluetooth ${if (desiredEnabled) "ON" else "OFF"} kar diya gaya hai.")
+                    .toString()
+            }
+        }
+
+        val actionName = if (desiredEnabled) "bluetooth_on" else "bluetooth_off"
+        val installedMacroDroid = findInstalledPackages(MACRODROID_PACKAGES)
+        if (installedMacroDroid.isNotEmpty()) {
+            val macroIntent = Intent(ACTION_AI_TOOL_BROADCAST).apply {
+                putExtra("action_name", actionName)
+                putExtra("parameter", desiredEnabled.toString())
+                putExtra("timestamp", System.currentTimeMillis())
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            }
+            installedMacroDroid.forEach { pkg ->
+                runCatching { appContext.sendBroadcast(Intent(macroIntent).setPackage(pkg)) }
+            }
+
+            // Briefly poll adapter state so we never falsely claim Bluetooth changed if no macro ran
+            var updatedState = runCatching { adapter.isEnabled }.getOrDefault(currentlyEnabled)
+            repeat(5) {
+                if (updatedState == desiredEnabled) return@repeat
+                runCatching { Thread.sleep(120L) }
+                updatedState = runCatching { adapter.isEnabled }.getOrDefault(currentlyEnabled)
+            }
+            bluetoothAudioManager.refreshStatus()
+
+            return if (updatedState == desiredEnabled) {
+                JSONObject()
+                    .put("ok", true)
+                    .put("enabled", updatedState)
+                    .put("confirmed", true)
+                    .put("mode", "macrodroid_confirmed")
+                    .put("action_name", actionName)
+                    .put("targeted_packages", JSONArray(installedMacroDroid))
+                    .put("message", "MacroDroid ke through Bluetooth ${if (desiredEnabled) "ON" else "OFF"} ho gaya hai.")
+                    .toString()
+            } else {
+                JSONObject()
+                    .put("ok", true)
+                    .put("enabled", updatedState)
+                    .put("confirmed", false)
+                    .put("mode", "macrodroid_broadcast_sent")
+                    .put("action_name", actionName)
+                    .put("targeted_packages", JSONArray(installedMacroDroid))
+                    .put(
+                        "message",
+                        "MacroDroid ko $actionName intent bhej diya hai, lekin Bluetooth abhi ${if (updatedState) "ON" else "OFF"} hi hai. Boss ko batayein ki agar toggle nahi hua toh MacroDroid mein '$actionName' macro configure karein."
+                    )
+                    .toString()
+            }
+        }
+
+        // MacroDroid is not installed -> trigger system Bluetooth popup (or Settings for OFF on Android 13+)
+        val popupIntent = if (desiredEnabled) {
+            Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)
+        } else {
+            Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
+        }
+        val resumedActivity = (appContext as? RebyBVokeyApp)?.currentResumedActivity()
+        val canDrawOverlays = Settings.canDrawOverlays(appContext)
+
+        val launchedPopup = when {
+            resumedActivity != null -> runCatching {
+                resumedActivity.startActivity(popupIntent)
+                true
+            }.getOrDefault(false)
+
+            canDrawOverlays -> runCatching {
+                appContext.startActivity(Intent(popupIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                true
+            }.getOrDefault(false)
+
+            else -> false
+        }
+
+        if (launchedPopup) {
+            return JSONObject()
+                .put("ok", true)
+                .put("enabled", currentlyEnabled)
+                .put("awaiting_user_tap", true)
+                .put("mode", if (desiredEnabled) "system_enable_popup" else "bluetooth_settings_popup")
+                .put(
+                    "message",
+                    if (desiredEnabled) {
+                        "Bluetooth ON karne ke liye system popup screen par khol diya hai. Boss se popup par Allow tap karne ko bolein; Bluetooth abhi tak ON nahi hua hai."
+                    } else {
+                        "Android 13+ direct Bluetooth OFF popup allow nahi karta, isliye Bluetooth Settings screen par khol di hai. Boss se Bluetooth OFF toggle karne ko bolein."
+                    }
+                )
+                .toString()
+        }
+
+        postBluetoothActionNotification(desiredEnabled, popupIntent)
+        return JSONObject()
+            .put("ok", false)
+            .put("enabled", currentlyEnabled)
+            .put("mode", "background_popup_blocked")
+            .put("needs_overlay_permission", !canDrawOverlays)
+            .put(
+                "error",
+                if (!canDrawOverlays) {
+                    "App background mein hone se Android ne Bluetooth popup block kar diya. Notification par tap karke popup kholein, ya Settings mein 'Background Popup Permission' (Display over other apps) allow karein."
+                } else {
+                    "Bluetooth popup nahi khul paya (screen locked ho sakti hai). Notification par tap karke kholein."
+                }
+            )
+            .toString()
+    }
+
+    private fun findInstalledPackages(candidates: List<String>): List<String> {
+        val pm = appContext.packageManager
+        return candidates.filter { pkg ->
+            runCatching { pm.getPackageInfo(pkg, 0); true }.getOrDefault(false)
+        }
+    }
+
+    private fun postBluetoothActionNotification(desiredEnabled: Boolean, targetIntent: Intent) {
+        val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            BT_PROMPT_CHANNEL_ID,
+            "RebyB Vokey Action Prompts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Quick tap prompt when Android blocks background Bluetooth popups."
+        }
+        runCatching { nm.createNotificationChannel(channel) }
+
+        val launchIntent = Intent(targetIntent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pending = PendingIntent.getActivity(
+            appContext,
+            BT_PROMPT_NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val title = if (desiredEnabled) "Bluetooth ON karne ke liye tap karein" else "Bluetooth OFF karne ke liye tap karein"
+        val body = if (desiredEnabled) {
+            "Tap karke Android Bluetooth Allow popup kholein."
+        } else {
+            "Tap karke Bluetooth Settings kholein."
+        }
+        val notif = NotificationCompat.Builder(appContext, BT_PROMPT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .build()
+        runCatching { nm.notify(BT_PROMPT_NOTIFICATION_ID, notif) }
+    }
+
+    private fun parseBooleanValue(raw: Any?): Boolean? {
+        return when (raw) {
+            is Boolean -> raw
+            is String -> when (raw.trim().lowercase(Locale.ROOT)) {
+                "true", "on", "1", "yes", "enable" -> true
+                "false", "off", "0", "no", "disable" -> false
+                else -> null
+            }
+            else -> null
+        }
+    }
+
     private fun executeRememberFact(fact: String): String {
         val added = memoryManager.addMemory(fact)
         return JSONObject()
@@ -346,6 +582,40 @@ class AndroidAIToolExecutor(
             .put("ok", attempt.ok)
             .put("mode", attempt.mode)
             .put("message", attempt.message)
+            .toString()
+    }
+
+    private fun executeRejectCall(): String {
+        if (contactsHelper.endRingingCall()) {
+            return JSONObject()
+                .put("ok", true)
+                .put("mode", "telecom_end_call")
+                .put("message", "Call reject/end kar diya gaya hai.")
+                .toString()
+        }
+
+        val targeted = dispatchCallDecisionBroadcast(
+            decision = "reject",
+            callerName = "",
+            callerNumber = ""
+        )
+        if (targeted.isNotEmpty()) {
+            return JSONObject()
+                .put("ok", true)
+                .put("mode", "automation_broadcast")
+                .put("targeted_packages", JSONArray(targeted))
+                .put("message", "Direct call reject unavailable tha, isliye MacroDroid/Tasker ko reject broadcast bhej diya hai.")
+                .toString()
+        }
+
+        val errorMsg = if (!contactsHelper.hasAnswerPhoneCallsPermission()) {
+            "ANSWER_PHONE_CALLS permission granted nahi hai. Settings mein Call Control / Phone permissions grant karein."
+        } else {
+            "Koi active ya incoming call reject nahi ho payi (ya device ne TelecomManager.endCall block kiya hai)."
+        }
+        return JSONObject()
+            .put("ok", false)
+            .put("error", errorMsg)
             .toString()
     }
 
@@ -468,6 +738,12 @@ class AndroidAIToolExecutor(
         const val ACTION_AI_TOOL_BROADCAST = "com.rebyb.vokey.ACTION_AI_TOOL"
         const val ACTION_CALL_DECISION_BROADCAST = "com.rebyb.vokey.ACTION_CALL_DECISION"
         private const val EMPTY_OBJECT_SCHEMA = ""
+        private const val BT_PROMPT_CHANNEL_ID = "rebyb_vokey_action_prompts"
+        private const val BT_PROMPT_NOTIFICATION_ID = 1002
+        private val MACRODROID_PACKAGES = listOf(
+            "com.arlosoft.macrodroid",
+            "com.arlosoft.macrodroid.helper"
+        )
         private val KNOWN_AUTOMATION_PACKAGES = listOf(
             "com.arlosoft.macrodroid",
             "net.dinglisch.android.taskertm"
@@ -476,11 +752,13 @@ class AndroidAIToolExecutor(
         const val TOOL_GET_DATETIME = "get_current_datetime"
         const val TOOL_GET_DEVICE_STATUS = "get_device_status"
         const val TOOL_OPEN_APP = "open_app"
+        const val TOOL_SET_BLUETOOTH = "set_bluetooth"
         const val TOOL_REMEMBER_FACT = "remember_fact"
         const val TOOL_FORGET_FACT = "forget_fact"
         const val TOOL_TRIGGER_AUTOMATION = "trigger_automation"
         const val TOOL_SEARCH_CONTACT = "search_contact"
         const val TOOL_CALL_PHONE_NUMBER = "call_phone_number"
+        const val TOOL_REJECT_CALL = "reject_call"
         const val TOOL_EXECUTE_GROUP_TOOL = "execute_group_tool"
     }
 }

@@ -29,6 +29,7 @@ import com.rebyb.vokey.R
 import com.rebyb.vokey.RebyBVokeyApp
 import com.rebyb.vokey.ai.AIClient
 import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.conversation.CallVoiceDecision
 import com.rebyb.vokey.conversation.VoiceCommandClassifier
 import com.rebyb.vokey.conversation.VoiceControlAction
@@ -93,6 +94,8 @@ class VoiceAssistantService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var aiJob: Job? = null
     private var consecutiveSilenceTurns = 0
+    private var lastNotificationTitle = "RebyB Vokey Active"
+    private var lastNotificationContent = "Voice assistant active"
     @Volatile
     private var releaseMicAfterCurrentSpeech = false
     @Volatile
@@ -153,8 +156,18 @@ class VoiceAssistantService : Service() {
                 return START_NOT_STICKY
             }
 
-            ACTION_START, null -> {
-                if (promoteToForeground()) {
+            ACTION_RESTORE_NOTIFICATION -> {
+                restoreActiveListeningNotification()
+                return START_NOT_STICKY
+            }
+
+            ACTION_START, ACTION_AUTO_START_BLUETOOTH, null -> {
+                val fromBt = intent?.action == ACTION_AUTO_START_BLUETOOTH
+                val btLabel = intent?.getStringExtra(EXTRA_BT_DEVICE_LABEL).orEmpty().ifBlank { "Bluetooth Headset" }
+                if (fromBt && isForegroundStarted.value && isListeningSessionActive()) {
+                    return START_NOT_STICKY
+                }
+                if (promoteToForeground(fromBtAutoStart = fromBt, btDeviceLabel = btLabel)) {
                     startAssistantSession()
                 }
                 return START_NOT_STICKY
@@ -165,6 +178,7 @@ class VoiceAssistantService : Service() {
     }
 
     override fun onDestroy() {
+        isServiceActive = false
         isArmed.value = false
         isInActiveConversation.value = false
         isThinking.value = false
@@ -282,6 +296,7 @@ class VoiceAssistantService : Service() {
         textToSpeechManager.stop()
         app.bluetoothAudioManager.restoreNormalAudioRoute()
         releaseWakeLock()
+        isServiceActive = false
         isForegroundStarted.value = false
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
@@ -450,35 +465,38 @@ class VoiceAssistantService : Service() {
         }
     }
 
-    private fun promoteToForeground(): Boolean {
+    private fun promoteToForeground(
+        fromBtAutoStart: Boolean = false,
+        btDeviceLabel: String = "Bluetooth Headset"
+    ): Boolean {
         if (!hasMicPermission()) {
             serviceError.value = "Foreground microphone service start karne ke liye RECORD_AUDIO chahiye."
             stopSelf()
             return false
         }
 
-        if (isForegroundStarted.value) return true
+        if (isForegroundStarted.value) {
+            isServiceActive = true
+            return true
+        }
 
         return try {
             val notification = buildNotification(
                 title = "RebyB Vokey Active",
                 content = "Listening for \"${app.settingsManager.settings.value.wakeWord}\"..."
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ServiceCompat.startForeground(
-                    this,
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
-            }
+            postForegroundNotification(notification)
             isForegroundStarted.value = true
+            isServiceActive = true
             true
         } catch (ex: Exception) {
-            serviceError.value = "Foreground service start nahi ho paya: ${ex.message ?: "restricted by Android"}"
             isForegroundStarted.value = false
+            isServiceActive = false
+            if (fromBtAutoStart) {
+                BluetoothAutoStartCoordinator.postTapToStartNotification(this, btDeviceLabel)
+            } else {
+                serviceError.value = "Foreground service start nahi ho paya: ${ex.message ?: "restricted by Android"}"
+            }
             stopSelf()
             false
         }
@@ -869,6 +887,35 @@ class VoiceAssistantService : Service() {
         )
     }
 
+    private fun postForegroundNotification(notification: Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun isListeningSessionActive(): Boolean {
+        return isArmed.value ||
+            isInActiveConversation.value ||
+            isThinking.value ||
+            speechRecognizerManager.isListening.value ||
+            wakeWordDetector.isListening.value ||
+            textToSpeechManager.isSpeaking.value
+    }
+
+    private fun restoreActiveListeningNotification() {
+        if (!isForegroundStarted.value || !isListeningSessionActive()) return
+        val notification = buildNotification(lastNotificationTitle, lastNotificationContent)
+        runCatching { postForegroundNotification(notification) }
+        notificationManager.notify(NOTIFICATION_ID, notification)
+    }
+
     private fun updateNotificationForStatus(
         status: AssistantStatus,
         standby: Boolean,
@@ -884,10 +931,20 @@ class VoiceAssistantService : Service() {
             status == AssistantStatus.THINKING -> "RebyB Vokey • Thinking" to "Soch rahi hoon..."
             else -> "RebyB Vokey Active" to "Voice assistant active"
         }
-        notificationManager.notify(NOTIFICATION_ID, buildNotification(title, content))
+        val notification = buildNotification(title, content)
+        val isCurrentlyPosted = runCatching {
+            notificationManager.activeNotifications.any { it.id == NOTIFICATION_ID }
+        }.getOrDefault(true)
+        if (!isCurrentlyPosted && isListeningSessionActive()) {
+            runCatching { postForegroundNotification(notification) }
+        }
+        notificationManager.notify(NOTIFICATION_ID, notification)
     }
 
     private fun buildNotification(title: String, content: String): Notification {
+        lastNotificationTitle = title
+        lastNotificationContent = content
+
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -908,6 +965,16 @@ class VoiceAssistantService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val restoreIntent = Intent(this, VoiceAssistantService::class.java).apply {
+            action = ACTION_RESTORE_NOTIFICATION
+        }
+        val restorePending = PendingIntent.getService(
+            this,
+            2,
+            restoreIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(title)
@@ -915,12 +982,16 @@ class VoiceAssistantService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)
+            .setDeleteIntent(restorePending)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(openPending)
             .addAction(0, "Stop Listening", stopPending)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .build()
+            .apply {
+                flags = flags or Notification.FLAG_NO_CLEAR or Notification.FLAG_ONGOING_EVENT
+            }
     }
 
     private fun ensureNotificationChannel() {
@@ -982,15 +1053,28 @@ class VoiceAssistantService : Service() {
         private const val WAKE_LOCK_TAG = "RebyBVokey:MicWakeLock"
         private const val MAX_SILENCE_RETRIES = 2
 
+        @Volatile
+        var isServiceActive: Boolean = false
+            private set
+
         const val ACTION_START = "com.rebyb.vokey.action.START"
+        const val ACTION_AUTO_START_BLUETOOTH = "com.rebyb.vokey.action.AUTO_START_BLUETOOTH"
         const val ACTION_STOP = "com.rebyb.vokey.action.STOP"
         const val ACTION_TRIGGER_COMMAND = "com.rebyb.vokey.action.TRIGGER_COMMAND"
         const val ACTION_INCOMING_CALL_ANNOUNCE = "com.rebyb.vokey.action.INCOMING_CALL_ANNOUNCE"
+        const val ACTION_RESTORE_NOTIFICATION = "com.rebyb.vokey.action.RESTORE_NOTIFICATION"
         private const val EXTRA_CALLER_NAME = "extra_caller_name"
         private const val EXTRA_CALLER_NUMBER = "extra_caller_number"
+        private const val EXTRA_BT_DEVICE_LABEL = "extra_bt_device_label"
 
         fun startIntent(context: Context): Intent =
             Intent(context, VoiceAssistantService::class.java).apply { action = ACTION_START }
+
+        fun autoStartFromBluetoothIntent(context: Context, deviceLabel: String): Intent =
+            Intent(context, VoiceAssistantService::class.java).apply {
+                action = ACTION_AUTO_START_BLUETOOTH
+                putExtra(EXTRA_BT_DEVICE_LABEL, deviceLabel)
+            }
 
         fun stopIntent(context: Context): Intent =
             Intent(context, VoiceAssistantService::class.java).apply { action = ACTION_STOP }
