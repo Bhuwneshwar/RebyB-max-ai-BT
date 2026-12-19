@@ -22,6 +22,32 @@ object MarkdownSpeechFormatter {
     private val STRIKE_REGEX = Regex("~~(.+?)~~")
     private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
     private val MULTI_NEWLINE_REGEX = Regex("\\n{3,}")
+    private val WARM_OPENER_REGEX = Regex("^(Haan ji Boss|Haan boss|Bilkul boss|Bilkul|Accha|Achha|Theek hai boss|Theek hai|Sun rahi hoon|Sure boss)\\s+(?=[\\p{L}0-9])", RegexOption.IGNORE_CASE)
+
+    /**
+     * Converts [markdown] into clean plain text with gentle conversational pauses
+     * for sweeter, human-like TTS delivery.
+     */
+    fun toConversationalSpeechText(markdown: String, addNaturalPauses: Boolean = true): String {
+        val plain = toPlainSpeechText(markdown)
+        if (!addNaturalPauses || plain.isBlank()) return plain
+        return polishNaturalPauses(plain)
+    }
+
+    /**
+     * Adds soft breathing pauses at paragraph breaks and natural Hinglish openers.
+     */
+    fun polishNaturalPauses(plainText: String): String {
+        if (plainText.isBlank()) return ""
+        var out = plainText
+            .replace(Regex("\\n{2,}"), ". ")
+            .replace("\n", ", ")
+            .replace(Regex(",\\s*,"), ",")
+        out = WARM_OPENER_REGEX.replace(out) { match ->
+            "${match.groupValues[1]}, "
+        }
+        return MULTI_SPACE_REGEX.replace(out, " ").trim()
+    }
 
     /**
      * Converts [markdown] into clean plain text suitable for spoken TTS output.

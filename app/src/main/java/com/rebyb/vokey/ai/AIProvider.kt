@@ -105,6 +105,7 @@ class OpenAICompatibleProvider : AIProvider {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "text/event-stream, application/json")
+                setRequestProperty("User-Agent", API_USER_AGENT)
                 if (config.apiKey.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${config.apiKey}")
                 }
@@ -272,7 +273,11 @@ class OpenAICompatibleProvider : AIProvider {
             }
         }
 
-        val text = message.optString("content", "").trim()
+        val text = if (message.has("content") && !message.isNull("content")) {
+            message.optString("content", "").trim()
+        } else {
+            ""
+        }
         return if (text.isBlank()) {
             AIResult.Failure("AI ne empty response bheja.", retryable = false)
         } else {
@@ -343,6 +348,7 @@ class OpenAICompatibleProvider : AIProvider {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 35_000
+        private const val API_USER_AGENT = "RebyB-Vokey/1.0 (Android)"
     }
 }
 
@@ -374,6 +380,7 @@ class GeminiNativeProvider : AIProvider {
                 doInput = true
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("User-Agent", "RebyB-Vokey/1.0 (Android)")
             }
 
             val systemText = messages.firstOrNull { it.role == "system" }?.content ?: config.systemPrompt

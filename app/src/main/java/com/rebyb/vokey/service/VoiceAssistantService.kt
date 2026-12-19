@@ -36,6 +36,7 @@ import com.rebyb.vokey.conversation.CallVoiceDecision
 import com.rebyb.vokey.conversation.VoiceCommandClassifier
 import com.rebyb.vokey.conversation.VoiceControlAction
 import com.rebyb.vokey.speech.ActivationSoundPlayer
+import com.rebyb.vokey.speech.SherpaTtsEngine
 import com.rebyb.vokey.speech.SpeechRecognizerManager
 import com.rebyb.vokey.speech.TextToSpeechManager
 import com.rebyb.vokey.speech.TtsVoiceOption
@@ -118,11 +119,13 @@ class VoiceAssistantService : Service() {
         app = application as RebyBVokeyApp
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         speechRecognizerManager = SpeechRecognizerManager(this)
-        textToSpeechManager = TextToSpeechManager(this, app.audioManagerController)
+        val sherpaEngine = SherpaTtsEngine(this, app.sherpaTtsModelManager, app.audioManagerController)
+        textToSpeechManager = TextToSpeechManager(this, app.audioManagerController, sherpaEngine)
         wakeWordDetector = WakeWordDetector()
         aiClient = AIClient(
             memoryManager = app.memoryManager,
-            toolExecutor = app.aiToolExecutor
+            toolExecutor = app.aiToolExecutor,
+            personaManager = app.personaManager
         )
         app.aiToolExecutor.setOnCallInitiatedListener {
             releaseMicAfterCurrentSpeech = true
@@ -204,9 +207,10 @@ class VoiceAssistantService : Service() {
      */
     fun speakVoiceSample() {
         val settings = app.settingsManager.settings.value
+        val persona = app.personaManager.activePersona()
         val useCommRoute = app.bluetoothAudioManager.activateAssistantAudioRoute(settings.preferBluetoothAudio)
         textToSpeechManager.speak(
-            text = "Haan boss, main sun rahi hoon, boliye!",
+            text = persona.wakeGreeting,
             settings = settings,
             useCommunicationRoute = useCommRoute
         )
@@ -523,7 +527,8 @@ class VoiceAssistantService : Service() {
             onWakeWordDetected = {
                 if (!isArmed.value) return@start
                 ActivationSoundPlayer.playChime()
-                val greeting = "Haan boss, main sun rahi hoon, boliye!"
+                val persona = app.personaManager.activePersona()
+                val greeting = persona.wakeGreeting.ifBlank { "Haan boss, main sun rahi hoon, boliye!" }
                 app.conversationManager.addMessage(MessageRole.ASSISTANT, greeting)
                 val latestSettings = app.settingsManager.settings.value
                 isInActiveConversation.value =
@@ -711,7 +716,7 @@ class VoiceAssistantService : Service() {
                     }
                     textToSpeechManager.speak(
                         text = readySentence,
-                        settings = settings,
+                        settings = app.settingsManager.settings.value,
                         useCommunicationRoute = useCommRoute,
                         queueMode = mode
                     )
@@ -722,6 +727,7 @@ class VoiceAssistantService : Service() {
 
             when (result) {
                 is AIResult.Success -> {
+                    val latestSpeechSettings = app.settingsManager.settings.value
                     val cleanReply = result.text.trim()
                     app.conversationManager.addMessage(MessageRole.ASSISTANT, cleanReply)
                     val trailing = synchronized(bufferLock) {
@@ -731,7 +737,7 @@ class VoiceAssistantService : Service() {
                         val mode = if (!queuedAnySentence) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
                         textToSpeechManager.speak(
                             text = trailing,
-                            settings = settings,
+                            settings = latestSpeechSettings,
                             useCommunicationRoute = useCommRoute,
                             queueMode = mode,
                             onDone = onReplyFinished

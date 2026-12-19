@@ -98,6 +98,10 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `ai/ContactsHelper.kt` | Filtered `ContactsContract` lookup (SQL `LIKE` + Devanagari transliteration/phonetic fallback, max 5 results) and `TelecomManager.placeCall` / `ACTION_CALL` / `ACTION_DIAL` outgoing call placement. |
 | `conversation/ConversationManager.kt` | Persists up to 100 chat turns as JSON in `SharedPreferences`. |
 | `conversation/VoiceCommandClassifier.kt` | Classifies `"Vokey sleep"`, `"Goodbye"`, and `"Stop listening"` phrases. |
+| `ai/OpenCodeModelCatalog.kt` | Live `/zen/v1/models` & `/models` parser + HTTP client with `User-Agent`. |
+| `ai/PersonaManager.kt` | Persistent AI Personas (4 presets + Custom CRUD, wake greetings, pitch/speed, matcher). |
+| `speech/SherpaTtsModelManager.kt` | On-demand `.tar.bz2` downloader/extractor (Tar-Slip safe) for Piper Priyamvada & Kokoro-82M. |
+| `speech/SherpaTtsEngine.kt` | Offline `OfflineTts` + `piper-phonemize` + 16-bit `AudioTrack` queue with BT routing & fallback. |
 | `settings/SettingsManager.kt` | `StateFlow<AssistantSettings>` persisted in `MODE_PRIVATE` `SharedPreferences` (API keys stored locally only, never hardcoded). |
 | `ui/AssistantModels.kt` | Data models and enums (`AssistantStatus`, `ConversationMode`, `AssistantLanguage`, `AiProviderType`, `VoicePreference`, `BluetoothStatus`, `AssistantSettings`, `ConversationMessage`). |
 | `ui/AssistantScreen.kt` | Dark UI main screen: branding, BT & AI pills, `Notes & Todos` & `Built-in Tools` quick pills, `MicOrbAnimation`, Start/Stop buttons, wake-word model downloader card, permission/error banners, history list. |
@@ -129,15 +133,15 @@ Declared in `app/src/main/AndroidManifest.xml`:
 - **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
 - **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
 - **Commands**:
-  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 29/29 passing)
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `OpenCodeCatalogTest` 2 + `PersonasAndVoiceTest` 5 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 36/36 passing)
   - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
   - `bash ./build.sh release --offline` → builds & verifies release APK
-- **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
+- **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `app/libs/*.aar` (`build.sh` auto-fetches `sherpa-onnx-2.0.4.aar`), `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
 
 ---
 
 ## 7. Current Status & Planned Next Work
-- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Non-Dismissible Active Notification + MCP-Style Intent Tool Groups (with Param Edit & JSON Schema Paste/Import) + Bluetooth Incoming Call Announcer + Built-in `reject_call` & `set_bluetooth` + Particular Bluetooth Device Auto-Start & Auto-Stop toggles + Built-in Tools Phases 1–3 (`BuiltInToolsScreen`, `MarkdownSpeechFormatter` TTS, `calculate`, `flashlight_on/off`, `wait_seconds`, `get_weather`, `web_search`, `scrape_url`, `http_request`, `Notes & Todo CRUD` + UI, `get_wifi_info`, `get_location`, `read_sms`, `send_sms`, `get_call_log`, `record_audio`, `run_shell`, `get_latest_email` IMAP+Notification, `take_photo`, `take_selfie`).
+- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Non-Dismissible Active Notification + MCP-Style Intent Tool Groups + Bluetooth Incoming Call Announcer + Built-in `reject_call` & `set_bluetooth` + Particular BT Auto-Start/Stop + Built-in Tools Phases 1–3 + Native OpenCode Preset (`AiProviderType.OPENCODE`, `OpenCodeModelCatalog`, Cloudflare `User-Agent` fix) + AI Personas (`PersonaManager`, Home Pill, Settings CRUD, Screen-OFF `switch_persona`) + Layer 1 Android Sweet Neural TTS tuning + Layer 2 Sherpa-ONNX Offline Neural TTS (`Priyamvada` & `Kokoro-82M`).
 - **Pending / Discussed Next Feature** *(not yet implemented)*: Dedicated Tasker Plugin Event (`com.joaomgcd:taskerpluginlibrary`) + Wake-Word (`"Max"`) Broadcast Intent trigger (`ACTION_WAKE_WORD_DETECTED`) — planned earlier and paused pending user confirmation.
 
 ---

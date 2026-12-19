@@ -6,4 +6,10 @@
 -keepclassmembers class * extends com.sun.jna.Structure { *; }
 -dontwarn com.sun.jna.**
 
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-dontwarn com.k2fsa.sherpa.onnx.**
+
+-keep class com.github.csukuangfj.piper.phonemize.** { *; }
+-dontwarn com.github.csukuangfj.piper.phonemize.**
+
 -keepattributes Signature,InnerClasses,EnclosingMethod

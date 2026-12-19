@@ -2,6 +2,7 @@ package com.rebyb.vokey.settings
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.rebyb.vokey.ai.RemoteModelParser
 import com.rebyb.vokey.ui.AiConnectionStatus
 import com.rebyb.vokey.ui.AiProviderType
 import com.rebyb.vokey.ui.AssistantLanguage
@@ -36,7 +37,11 @@ class SettingsManager(context: Context) {
             speechPitch = updated.speechPitch.coerceIn(0.7f, 1.4f),
             aiEndpoint = updated.aiEndpoint.trim(),
             aiApiKey = updated.aiApiKey.trim(),
-            aiModel = updated.aiModel.trim(),
+            aiModel = if (updated.aiProvider == AiProviderType.OPENCODE) {
+                RemoteModelParser.normalizeModelId(updated.aiModel)
+            } else {
+                updated.aiModel.trim()
+            },
             aiTemperature = updated.aiTemperature.coerceIn(0.0f, 1.5f),
             maxContextTurns = updated.maxContextTurns.coerceIn(4, 30),
             imapHost = updated.imapHost.trim().ifEmpty { "imap.gmail.com" },
@@ -97,9 +102,9 @@ class SettingsManager(context: Context) {
         val language = AssistantLanguage.entries.firstOrNull { it.name == langName }
             ?: AssistantLanguage.HINGLISH
 
-        val voiceName = prefs.getString(KEY_VOICE_PREF, VoicePreference.FEMALE_HINDI.name)
+        val voiceName = prefs.getString(KEY_VOICE_PREF, VoicePreference.SWEET_NEURAL.name)
         val voice = VoicePreference.entries.firstOrNull { it.name == voiceName }
-            ?: VoicePreference.FEMALE_HINDI
+            ?: VoicePreference.SWEET_NEURAL
 
         val modeName = prefs.getString(KEY_CONVERSATION_MODE, ConversationMode.CONTINUOUS.name)
         val mode = ConversationMode.entries.firstOrNull { it.name == modeName }
@@ -136,8 +141,10 @@ class SettingsManager(context: Context) {
             language = language,
             voicePreference = voice,
             selectedTtsVoiceName = prefs.getString(KEY_SELECTED_TTS_VOICE, "") ?: "",
-            speechRate = prefs.getFloat(KEY_SPEECH_RATE, 1.0f),
-            speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 1.05f),
+            sherpaModelId = prefs.getString(KEY_SHERPA_MODEL_ID, "priyamvada") ?: "priyamvada",
+            sherpaSpeakerId = prefs.getInt(KEY_SHERPA_SPEAKER_ID, 31),
+            speechRate = prefs.getFloat(KEY_SPEECH_RATE, 0.96f),
+            speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 1.12f),
             conversationMode = mode,
             preferBluetoothAudio = prefs.getBoolean(KEY_PREFER_BLUETOOTH, true),
             autoStartOnBluetoothConnect = prefs.getBoolean(KEY_AUTO_START_BT_CONNECT, false),
@@ -180,6 +187,8 @@ class SettingsManager(context: Context) {
             .putString(KEY_LANGUAGE, settings.language.name)
             .putString(KEY_VOICE_PREF, settings.voicePreference.name)
             .putString(KEY_SELECTED_TTS_VOICE, settings.selectedTtsVoiceName)
+            .putString(KEY_SHERPA_MODEL_ID, settings.sherpaModelId)
+            .putInt(KEY_SHERPA_SPEAKER_ID, settings.sherpaSpeakerId)
             .putFloat(KEY_SPEECH_RATE, settings.speechRate)
             .putFloat(KEY_SPEECH_PITCH, settings.speechPitch)
             .putString(KEY_CONVERSATION_MODE, settings.conversationMode.name)
@@ -224,6 +233,8 @@ class SettingsManager(context: Context) {
         private const val KEY_LANGUAGE = "language"
         private const val KEY_VOICE_PREF = "voice_preference"
         private const val KEY_SELECTED_TTS_VOICE = "selected_tts_voice"
+        private const val KEY_SHERPA_MODEL_ID = "sherpa_tts_model_id"
+        private const val KEY_SHERPA_SPEAKER_ID = "sherpa_tts_speaker_id"
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_SPEECH_PITCH = "speech_pitch"
         private const val KEY_CONVERSATION_MODE = "conversation_mode"

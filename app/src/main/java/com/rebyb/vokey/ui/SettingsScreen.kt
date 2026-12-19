@@ -63,7 +63,12 @@ import androidx.compose.ui.unit.sp
 import com.rebyb.vokey.ai.AIRequestConfig
 import com.rebyb.vokey.ai.AndroidAIToolExecutor
 import com.rebyb.vokey.ai.MemoryEntry
+import com.rebyb.vokey.ai.PersonaProfile
+import com.rebyb.vokey.ai.RemoteModelOption
 import com.rebyb.vokey.audio.BondedBluetoothDevice
+import com.rebyb.vokey.speech.SherpaDownloadState
+import com.rebyb.vokey.speech.SherpaModelArchitecture
+import com.rebyb.vokey.speech.SherpaTtsCatalog
 import com.rebyb.vokey.speech.TtsVoiceOption
 import com.rebyb.vokey.wakeword.WakeWordModelState
 import com.rebyb.vokey.ui.theme.VokeyBackground
@@ -85,6 +90,10 @@ import java.util.Locale
 fun SettingsScreen(
     settings: AssistantSettings,
     memories: List<MemoryEntry>,
+    personas: List<PersonaProfile>,
+    activePersona: PersonaProfile,
+    sherpaDownloadState: SherpaDownloadState,
+    installedSherpaModels: Set<String>,
     bluetoothStatus: BluetoothStatus,
     hasBluetoothConnectPermission: Boolean,
     hasCallingPermissions: Boolean,
@@ -105,10 +114,15 @@ fun SettingsScreen(
     isTtsSpeaking: Boolean,
     isTestingAi: Boolean,
     aiTestResult: String?,
+    isFetchingModels: Boolean,
+    fetchedModels: List<RemoteModelOption>,
+    modelsFetchError: String?,
     isTestingEmail: Boolean,
     emailTestResult: String?,
     onUpdateSettings: ((AssistantSettings) -> AssistantSettings) -> Unit,
     onSelectAiProvider: (AiProviderType) -> Unit,
+    onFetchAiModels: () -> Unit,
+    onClearFetchedModels: () -> Unit,
     onOpenBuiltInTools: () -> Unit,
     onOpenNotesTodos: () -> Unit,
     onOpenToolGroups: () -> Unit,
@@ -130,6 +144,12 @@ fun SettingsScreen(
     onDownloadWakeModel: () -> Unit,
     onImportWakeModelZip: () -> Unit,
     onDeleteWakeModel: () -> Unit,
+    onSelectPersona: (String) -> Unit,
+    onSavePersona: (PersonaProfile) -> Unit,
+    onDeleteCustomPersona: (String) -> Unit,
+    onResetBuiltInPersona: (String) -> Unit,
+    onDownloadSherpaModel: (String) -> Unit,
+    onDeleteSherpaModel: (String) -> Unit,
     onTestTtsVoice: () -> Unit,
     onStopTtsVoice: () -> Unit,
     onBack: () -> Unit
@@ -139,6 +159,263 @@ fun SettingsScreen(
     var showImapPass by remember { mutableStateOf(false) }
     var newMemoryInput by remember { mutableStateOf("") }
     var showBluetoothDevicePicker by remember { mutableStateOf(false) }
+    var modelSearchQuery by remember { mutableStateOf("") }
+    var modelFilterMode by remember { mutableStateOf("chat") }
+    var editingPersona by remember { mutableStateOf<PersonaProfile?>(null) }
+    var editPersonaName by remember { mutableStateOf("") }
+    var editPersonaShort by remember { mutableStateOf("") }
+    var editPersonaTagline by remember { mutableStateOf("") }
+    var editPersonaGreeting by remember { mutableStateOf("") }
+    var editPersonaPrompt by remember { mutableStateOf("") }
+    var editPersonaPitch by remember { mutableStateOf(1.10f) }
+    var editPersonaRate by remember { mutableStateOf(0.96f) }
+
+    editingPersona?.let { target ->
+        AlertDialog(
+            onDismissRequest = { editingPersona = null },
+            containerColor = VokeySurface,
+            titleContentColor = VokeyTextPrimary,
+            textContentColor = VokeyTextPrimary,
+            title = {
+                Text(
+                    text = if (target.id.isBlank()) "Create Custom Persona" else "Edit Persona (${target.name})",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = editPersonaName,
+                        onValueChange = { editPersonaName = it },
+                        label = { Text("Persona Name (e.g. Pyari Dost)") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPersonaShort,
+                        onValueChange = { editPersonaShort = it },
+                        label = { Text("Short Pill Label (e.g. Dost)") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPersonaTagline,
+                        onValueChange = { editPersonaTagline = it },
+                        label = { Text("Tagline") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPersonaGreeting,
+                        onValueChange = { editPersonaGreeting = it },
+                        label = { Text("Wake Word Greeting") },
+                        minLines = 2,
+                        maxLines = 3,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editPersonaPrompt,
+                        onValueChange = { editPersonaPrompt = it },
+                        label = { Text("System Prompt (Behavior & Tone)") },
+                        minLines = 3,
+                        maxLines = 6,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Voice Pitch: ${String.format(Locale.US, "%.2f", editPersonaPitch)}",
+                        color = VokeyTextPrimary,
+                        fontSize = 12.sp
+                    )
+                    Slider(
+                        value = editPersonaPitch,
+                        onValueChange = { editPersonaPitch = it },
+                        valueRange = 0.7f..1.4f,
+                        colors = vokeySliderColors()
+                    )
+                    Text(
+                        text = "Voice Speed: ${String.format(Locale.US, "%.2fx", editPersonaRate)}",
+                        color = VokeyTextPrimary,
+                        fontSize = 12.sp
+                    )
+                    Slider(
+                        value = editPersonaRate,
+                        onValueChange = { editPersonaRate = it },
+                        valueRange = 0.6f..1.6f,
+                        colors = vokeySliderColors()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val saved = PersonaProfile(
+                            id = target.id,
+                            name = editPersonaName,
+                            shortLabel = editPersonaShort,
+                            tagline = editPersonaTagline,
+                            systemPrompt = editPersonaPrompt,
+                            wakeGreeting = editPersonaGreeting,
+                            speechPitch = editPersonaPitch,
+                            speechRate = editPersonaRate,
+                            isBuiltIn = target.isBuiltIn
+                        )
+                        onSavePersona(saved)
+                        editingPersona = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VokeyPrimary,
+                        contentColor = Color(0xFF04131D)
+                    )
+                ) {
+                    Text("Save Persona")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingPersona = null }) {
+                    Text("Cancel", color = VokeyTextSecondary)
+                }
+            }
+        )
+    }
+
+    if (fetchedModels.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = onClearFetchedModels,
+            containerColor = VokeySurface,
+            titleContentColor = VokeyTextPrimary,
+            textContentColor = VokeyTextPrimary,
+            title = {
+                Text("Select Model (${fetchedModels.size})", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = modelSearchQuery,
+                        onValueChange = { modelSearchQuery = it },
+                        label = { Text("Search model (e.g. pickle, free, llama)") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(
+                            "chat" to "Chat Ready",
+                            "free" to "Free Only",
+                            "all" to "All"
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = modelFilterMode == key,
+                                onClick = { modelFilterMode = key },
+                                label = { Text(label, fontSize = 11.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = VokeyPrimary.copy(alpha = 0.2f),
+                                    selectedLabelColor = VokeyPrimary,
+                                    containerColor = VokeySurfaceElevated,
+                                    labelColor = VokeyTextSecondary
+                                )
+                            )
+                        }
+                    }
+                    val q = modelSearchQuery.trim().lowercase(Locale.ROOT)
+                    val visibleModels = fetchedModels.filter { m ->
+                        val modeOk = when (modelFilterMode) {
+                            "chat" -> m.isChatCompletionsCompatible
+                            "free" -> m.isFree
+                            else -> true
+                        }
+                        val queryOk = q.isEmpty() ||
+                            m.id.lowercase(Locale.ROOT).contains(q) ||
+                            m.displayName.lowercase(Locale.ROOT).contains(q)
+                        modeOk && queryOk
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (visibleModels.isEmpty()) {
+                            Text(
+                                text = "Is filter mein koi model match nahi hua.",
+                                color = VokeyTextSecondary,
+                                fontSize = 12.sp
+                            )
+                        } else {
+                            visibleModels.forEach { model ->
+                                Card(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onUpdateSettings { current ->
+                                                current.copy(
+                                                    aiModel = model.id,
+                                                    aiEndpoint = model.chatCompletionsEndpoint
+                                                        ?.takeIf { it.isNotBlank() }
+                                                        ?: current.aiEndpoint
+                                                )
+                                            }
+                                            onClearFetchedModels()
+                                        },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = CardDefaults.cardColors(containerColor = VokeySurfaceElevated),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (settings.aiModel == model.id) VokeyPrimary else VokeyBorder
+                                    )
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Text(
+                                            text = model.displayName,
+                                            color = VokeyTextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = model.id,
+                                            color = VokeySecondary,
+                                            fontSize = 11.sp
+                                        )
+                                        val tags = buildList {
+                                            if (model.isFree) add("FREE")
+                                            if (model.supportsTools) add("Tools ✓")
+                                            if (!model.isChatCompletionsCompatible) add("API: ${model.recommendedApi}")
+                                        }.joinToString(" • ")
+                                        if (tags.isNotEmpty()) {
+                                            Text(
+                                                text = tags,
+                                                color = if (model.isFree) Color(0xFF34D399) else VokeyTextSecondary,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onClearFetchedModels) {
+                    Text("Close", color = VokeyTextSecondary)
+                }
+            }
+        )
+    }
 
     if (showBluetoothDevicePicker) {
         AlertDialog(
@@ -446,6 +723,14 @@ fun SettingsScreen(
                         )
                     }
                 }
+                if (settings.aiProvider == AiProviderType.OPENCODE) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "OpenCode Tip: opencode.ai/auth se free API key lein. Free models (jaise big-pickle, mimo-v2.6-flash-free, deepseek-v4.1-flash-free) bina card ke chalte hain.",
+                        color = VokeySecondary,
+                        fontSize = 11.sp
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = settings.aiEndpoint,
@@ -468,6 +753,28 @@ fun SettingsScreen(
                     colors = vokeyTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onFetchAiModels,
+                    enabled = !isFetchingModels,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isFetchingModels) "Fetching Models..." else "Fetch Live Models (${settings.aiProvider.label})",
+                        fontSize = 12.sp
+                    )
+                }
+                if (!modelsFetchError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = modelsFetchError,
+                        color = Color(0xFFF87171),
+                        fontSize = 11.sp
+                    )
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = settings.aiApiKey,
@@ -507,6 +814,115 @@ fun SettingsScreen(
                         color = if (aiTestResult.startsWith("Connected")) Color(0xFF34D399) else Color(0xFFF87171),
                         fontSize = 12.sp
                     )
+                }
+            }
+
+            // 2A. AI Personas & Voice Styles
+            SettingsCard(title = "AI Personas (${activePersona.name})") {
+                Text(
+                    text = "Preset ya custom AI personality chunein (Pitch, Speed, Greeting & Tone auto-apply hota hai; Screen-OFF voice se 'Mentor mode on karo' bhi bol sakte hain):",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    personas.forEach { persona ->
+                        FilterChip(
+                            selected = persona.id == activePersona.id,
+                            onClick = { onSelectPersona(persona.id) },
+                            label = { Text(persona.name, fontSize = 12.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = VokeyPrimary.copy(alpha = 0.22f),
+                                selectedLabelColor = VokeyPrimary,
+                                containerColor = VokeySurfaceElevated,
+                                labelColor = VokeyTextSecondary
+                            )
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = VokeySurfaceElevated),
+                    border = BorderStroke(1.dp, VokeyBorder)
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(
+                            text = activePersona.tagline.ifBlank { "Active Persona" },
+                            color = VokeyPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Wake Greeting: \"${activePersona.wakeGreeting}\"",
+                            color = VokeyTextPrimary,
+                            fontSize = 12.sp
+                        )
+                        Text(
+                            text = "Pitch: ${String.format(Locale.US, "%.2f", activePersona.speechPitch)} • Speed: ${String.format(Locale.US, "%.2fx", activePersona.speechRate)}",
+                            color = VokeyTextSecondary,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            editPersonaName = ""
+                            editPersonaShort = ""
+                            editPersonaTagline = ""
+                            editPersonaGreeting = "Haan ji Boss, main sun rahi hoon!"
+                            editPersonaPrompt = activePersona.systemPrompt
+                            editPersonaPitch = 1.12f
+                            editPersonaRate = 0.96f
+                            editingPersona = PersonaProfile(
+                                id = "",
+                                name = "",
+                                shortLabel = "",
+                                tagline = "",
+                                systemPrompt = "",
+                                wakeGreeting = "",
+                                isBuiltIn = false
+                            )
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, VokeyPrimary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary)
+                    ) {
+                        Text("+ New Persona", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            editPersonaName = activePersona.name
+                            editPersonaShort = activePersona.shortLabel
+                            editPersonaTagline = activePersona.tagline
+                            editPersonaGreeting = activePersona.wakeGreeting
+                            editPersonaPrompt = activePersona.systemPrompt
+                            editPersonaPitch = activePersona.speechPitch
+                            editPersonaRate = activePersona.speechRate
+                            editingPersona = activePersona
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, VokeySecondary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary)
+                    ) {
+                        Text("Edit Active", fontSize = 12.sp)
+                    }
+                    if (!activePersona.isBuiltIn) {
+                        TextButton(onClick = { onDeleteCustomPersona(activePersona.id) }) {
+                            Text("Delete", color = Color(0xFFF87171), fontSize = 12.sp)
+                        }
+                    } else {
+                        TextButton(onClick = { onResetBuiltInPersona(activePersona.id) }) {
+                            Text("Reset Preset", color = VokeyTextSecondary, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 
@@ -1027,6 +1443,142 @@ fun SettingsScreen(
                     color = VokeyTextSecondary,
                     fontSize = 12.sp
                 )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = VokeySurfaceElevated),
+                    border = BorderStroke(1.dp, VokeyBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Sherpa-ONNX Offline Neural Voices (100% Free & On-Device)",
+                            color = VokeySecondary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        SherpaTtsCatalog.MODELS.forEach { spec ->
+                            val isInstalled = spec.id in installedSherpaModels
+                            val isSelected = settings.sherpaModelId == spec.id
+                            val isDownloadingThis = sherpaDownloadState is SherpaDownloadState.Downloading &&
+                                sherpaDownloadState.modelId == spec.id
+                            val isExtractingThis = sherpaDownloadState is SherpaDownloadState.Extracting &&
+                                sherpaDownloadState.modelId == spec.id
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onUpdateSettings {
+                                                it.copy(
+                                                    sherpaModelId = spec.id,
+                                                    sherpaSpeakerId = spec.defaultSpeakerId
+                                                )
+                                            }
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = isSelected,
+                                        onClick = {
+                                            onUpdateSettings {
+                                                it.copy(
+                                                    sherpaModelId = spec.id,
+                                                    sherpaSpeakerId = spec.defaultSpeakerId
+                                                )
+                                            }
+                                        },
+                                        colors = RadioButtonDefaults.colors(selectedColor = VokeySecondary)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = spec.title,
+                                            color = VokeyTextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = "${spec.subtitle} • ${if (isInstalled) "Installed ✓" else "Not installed (${spec.sizeLabel})"}",
+                                            color = if (isInstalled) Color(0xFF34D399) else VokeyTextSecondary,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    if (isInstalled) {
+                                        TextButton(onClick = { onDeleteSherpaModel(spec.id) }) {
+                                            Text("Remove", color = Color(0xFFF87171), fontSize = 11.sp)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { onDownloadSherpaModel(spec.id) },
+                                            enabled = sherpaDownloadState is SherpaDownloadState.Idle ||
+                                                sherpaDownloadState is SherpaDownloadState.Error,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, VokeySecondary)
+                                        ) {
+                                            Text("Download", fontSize = 11.sp)
+                                        }
+                                    }
+                                }
+                                if (isDownloadingThis) {
+                                    val pct = (sherpaDownloadState as SherpaDownloadState.Downloading).progressPercent
+                                    LinearProgressIndicator(
+                                        progress = { (pct / 100f).coerceIn(0f, 1f) },
+                                        color = VokeySecondary,
+                                        trackColor = VokeySurface,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Text("Downloading $pct%...", color = VokeySecondary, fontSize = 11.sp)
+                                } else if (isExtractingThis) {
+                                    Text("Extracting archive...", color = VokeySecondary, fontSize = 11.sp)
+                                } else if (sherpaDownloadState is SherpaDownloadState.Error &&
+                                    sherpaDownloadState.modelId == spec.id
+                                ) {
+                                    Text(
+                                        text = sherpaDownloadState.message,
+                                        color = Color(0xFFF87171),
+                                        fontSize = 11.sp
+                                    )
+                                }
+
+                                if (isSelected && spec.architecture == SherpaModelArchitecture.KOKORO) {
+                                    Text(
+                                        text = "Kokoro Speaker Voice",
+                                        color = VokeyTextSecondary,
+                                        fontSize = 11.sp
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        spec.speakers.forEach { sp ->
+                                            FilterChip(
+                                                selected = settings.sherpaSpeakerId == sp.id,
+                                                onClick = {
+                                                    onUpdateSettings { it.copy(sherpaSpeakerId = sp.id) }
+                                                },
+                                                label = { Text(sp.label, fontSize = 10.sp) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = VokeySecondary.copy(alpha = 0.22f),
+                                                    selectedLabelColor = VokeySecondary,
+                                                    containerColor = VokeySurface,
+                                                    labelColor = VokeyTextSecondary
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if (availableVoices.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
@@ -1083,7 +1635,7 @@ fun SettingsScreen(
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (isTtsSpeaking) "Stop Voice Test" else "Test Hindi Voice (\"Haan boss...\")")
+                    Text(if (isTtsSpeaking) "Stop Voice Test" else "Test Active Voice (${activePersona.shortLabel})")
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))

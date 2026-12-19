@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -37,7 +38,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rebyb.vokey.ai.PersonaProfile
 import com.rebyb.vokey.ui.components.MicOrbAnimation
 import com.rebyb.vokey.wakeword.WakeWordModelState
 import com.rebyb.vokey.ui.theme.VokeyBackground
@@ -76,6 +83,8 @@ fun AssistantScreen(
     isForegroundServiceActive: Boolean,
     wakeWordModelState: WakeWordModelState,
     settings: AssistantSettings,
+    personas: List<PersonaProfile>,
+    activePersona: PersonaProfile,
     bluetoothStatus: BluetoothStatus,
     aiStatus: AiConnectionStatus,
     messages: List<ConversationMessage>,
@@ -84,6 +93,7 @@ fun AssistantScreen(
     partialTranscript: String,
     speechError: String?,
     rmsLevel: Float,
+    onSelectPersona: (String) -> Unit,
     onStartListening: () -> Unit,
     onStopListening: () -> Unit,
     onTriggerCommandNow: () -> Unit,
@@ -99,6 +109,63 @@ fun AssistantScreen(
     onOpenSettings: () -> Unit
 ) {
     val isActive = status != AssistantStatus.SLEEPING
+    var showPersonaPicker by remember { mutableStateOf(false) }
+
+    if (showPersonaPicker) {
+        AlertDialog(
+            onDismissRequest = { showPersonaPicker = false },
+            containerColor = VokeySurface,
+            titleContentColor = VokeyTextPrimary,
+            textContentColor = VokeyTextPrimary,
+            title = { Text("Select AI Persona", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    personas.forEach { persona ->
+                        val selected = persona.id == activePersona.id
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectPersona(persona.id)
+                                    showPersonaPicker = false
+                                },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (selected) VokeyPrimary.copy(alpha = 0.14f) else VokeySurfaceElevated
+                            ),
+                            border = BorderStroke(1.dp, if (selected) VokeyPrimary else VokeyBorder)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = "${persona.name}${if (selected) " ✓" else ""}",
+                                    color = if (selected) VokeyPrimary else VokeyTextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (persona.tagline.isNotBlank()) {
+                                    Text(
+                                        text = persona.tagline,
+                                        color = VokeyTextSecondary,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPersonaPicker = false }) {
+                    Text("Close", color = VokeySecondary)
+                }
+            }
+        )
+    }
 
     Column(
         modifier = Modifier
@@ -192,7 +259,17 @@ fun AssistantScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Quick 1-tap AI Persona pill
+        StatusPill(
+            label = "Persona: ${activePersona.name} • Tap to switch",
+            dotColor = Color(0xFFF472B6),
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { showPersonaPicker = true }
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Centerpiece microphone animation & status card
         Card(

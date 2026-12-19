@@ -8,12 +8,15 @@ import java.lang.ref.WeakReference
 import com.rebyb.vokey.ai.ContactsHelper
 import com.rebyb.vokey.ai.MemoryManager
 import com.rebyb.vokey.ai.NotesAndTodoManager
+import com.rebyb.vokey.ai.PersonaManager
+import com.rebyb.vokey.ai.PersonaProfile
 import com.rebyb.vokey.ai.ToolGroupManager
 import com.rebyb.vokey.audio.AudioManagerController
 import com.rebyb.vokey.audio.BluetoothAudioManager
 import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.conversation.ConversationManager
 import com.rebyb.vokey.settings.SettingsManager
+import com.rebyb.vokey.speech.SherpaTtsModelManager
 import com.rebyb.vokey.wakeword.WakeWordModelManager
 
 /**
@@ -38,6 +41,12 @@ class RebyBVokeyApp : Application() {
         private set
 
     lateinit var notesAndTodoManager: NotesAndTodoManager
+        private set
+
+    lateinit var personaManager: PersonaManager
+        private set
+
+    lateinit var sherpaTtsModelManager: SherpaTtsModelManager
         private set
 
     lateinit var wakeWordModelManager: WakeWordModelManager
@@ -82,6 +91,8 @@ class RebyBVokeyApp : Application() {
         contactsHelper = ContactsHelper(this)
         toolGroupManager = ToolGroupManager(this)
         notesAndTodoManager = NotesAndTodoManager(this)
+        personaManager = PersonaManager(this)
+        sherpaTtsModelManager = SherpaTtsModelManager(this)
         wakeWordModelManager = WakeWordModelManager(this)
         audioManagerController = AudioManagerController(this)
         bluetoothAudioManager = BluetoothAudioManager(this)
@@ -99,7 +110,30 @@ class RebyBVokeyApp : Application() {
             contactsHelper = contactsHelper,
             toolGroupManager = toolGroupManager,
             notesAndTodoManager = notesAndTodoManager,
+            personaManager = personaManager,
+            onPersonaSwitched = { switched ->
+                settingsManager.updateSettings {
+                    it.copy(
+                        speechPitch = switched.speechPitch,
+                        speechRate = switched.speechRate
+                    )
+                }
+            },
             settingsProvider = { settingsManager.settings.value }
         )
+    }
+
+    /**
+     * Switches active AI persona and syncs its voice pitch/rate to assistant settings.
+     */
+    fun applyPersonaSelection(idOrQuery: String): PersonaProfile? {
+        val selected = personaManager.selectPersona(idOrQuery) ?: return null
+        settingsManager.updateSettings {
+            it.copy(
+                speechPitch = selected.speechPitch,
+                speechRate = selected.speechRate
+            )
+        }
+        return selected
     }
 }

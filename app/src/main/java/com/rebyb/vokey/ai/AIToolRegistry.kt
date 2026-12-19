@@ -72,6 +72,8 @@ class AndroidAIToolExecutor(
     private val contactsHelper: ContactsHelper,
     private val toolGroupManager: ToolGroupManager,
     private val notesAndTodoManager: NotesAndTodoManager,
+    private val personaManager: PersonaManager? = null,
+    private val onPersonaSwitched: ((PersonaProfile) -> Unit)? = null,
     private val settingsProvider: () -> AssistantSettings = { AssistantSettings() }
 ) : AIToolExecutor {
 
@@ -371,6 +373,16 @@ class AndroidAIToolExecutor(
                 )
             }
 
+            if (personaManager != null) {
+                add(
+                    AIToolSchema(
+                        name = TOOL_SWITCH_PERSONA,
+                        description = "Switch AI voice & personality persona live (e.g. 'sweet', 'productivity', 'mentor', 'jarvis', or any custom persona name), or pass 'list' to see available personas.",
+                        parametersJsonString = """{"type":"object","properties":{"persona":{"type":"string","description":"Target persona name, id, or style such as sweet, productivity, mentor, jarvis, or 'list'"}},"required":["persona"]}"""
+                    )
+                )
+            }
+
             if (settings.enableCustomToolGroups) {
                 val activeGroups = toolGroupManager.groups.value.filter { it.enabled && it.tools.isNotEmpty() }
                 activeGroups.forEach { group ->
@@ -488,6 +500,7 @@ class AndroidAIToolExecutor(
                 contactName = args.optString("contact_name", "")
             )
             TOOL_REJECT_CALL -> executeRejectCall()
+            TOOL_SWITCH_PERSONA -> executeSwitchPersona(args.optString("persona", ""))
             TOOL_EXECUTE_GROUP_TOOL -> executeGroupTool(args)
             else -> {
                 val matchedGroup = toolGroupManager.findEnabledGroupByName(name)
@@ -907,6 +920,55 @@ class AndroidAIToolExecutor(
         return JSONObject()
             .put("ok", false)
             .put("error", errorMsg)
+            .toString()
+    }
+
+    private fun executeSwitchPersona(rawPersonaQuery: String): String {
+        val manager = personaManager ?: return JSONObject()
+            .put("ok", false)
+            .put("error", "Persona manager unavailable.")
+            .toString()
+
+        val query = rawPersonaQuery.trim()
+        val all = manager.personas.value
+        if (query.isEmpty() || query.equals("list", ignoreCase = true)) {
+            val active = manager.activePersona()
+            val arr = JSONArray().apply {
+                all.forEach { p ->
+                    put(
+                        JSONObject()
+                            .put("id", p.id)
+                            .put("name", p.name)
+                            .put("tagline", p.tagline)
+                            .put("active", p.id == active.id)
+                    )
+                }
+            }
+            return JSONObject()
+                .put("ok", true)
+                .put("active_persona_id", active.id)
+                .put("active_persona_name", active.name)
+                .put("personas", arr)
+                .toString()
+        }
+
+        val switched = manager.selectPersona(query)
+        if (switched == null) {
+            val names = all.joinToString(", ") { it.name }
+            return JSONObject()
+                .put("ok", false)
+                .put("error", "Persona '$query' nahi mila. Available personas: $names")
+                .toString()
+        }
+        onPersonaSwitched?.invoke(switched)
+        return JSONObject()
+            .put("ok", true)
+            .put("active_persona_id", switched.id)
+            .put("active_persona_name", switched.name)
+            .put("tagline", switched.tagline)
+            .put("wake_greeting", switched.wakeGreeting)
+            .put("speech_pitch", switched.speechPitch.toDouble())
+            .put("speech_rate", switched.speechRate.toDouble())
             .toString()
     }
 
@@ -1452,6 +1514,16 @@ class AndroidAIToolExecutor(
                 screenOffNote = "100% Screen-OFF",
                 isEnabled = autoOn,
                 isReady = autoOn
+            ),
+            BuiltInToolInfo(
+                name = TOOL_SWITCH_PERSONA,
+                category = "Memory & Personas",
+                description = "Voice se live AI persona (Sweet, Focus, Mentor, JARVIS, ya custom) switch karta hai.",
+                paramsSummary = "persona (required: name/style/list)",
+                worksScreenOff = true,
+                screenOffNote = "100% Screen-OFF (Offline)",
+                isEnabled = aiToolsOn && personaManager != null,
+                isReady = aiToolsOn && personaManager != null
             )
         )
     }
@@ -1622,6 +1694,7 @@ class AndroidAIToolExecutor(
         const val TOOL_SEARCH_CONTACT = "search_contact"
         const val TOOL_CALL_PHONE_NUMBER = "call_phone_number"
         const val TOOL_REJECT_CALL = "reject_call"
+        const val TOOL_SWITCH_PERSONA = "switch_persona"
         const val TOOL_EXECUTE_GROUP_TOOL = "execute_group_tool"
     }
 }

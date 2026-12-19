@@ -1,6 +1,9 @@
 package com.rebyb.vokey.speech
 
+import android.annotation.SuppressLint
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -29,12 +32,75 @@ data class TtsVoiceOption(
 )
 
 /**
- * Manages Android TextToSpeech with female Hindi voice selection,
- * configurable speech rate and pitch, audio focus, and immediate interruption.
+ * Pure-Kotlin scoring rules for choosing the sweetest, clearest female Hindi/English TTS voice.
+ */
+object TtsVoiceRanker {
+
+    private val TOP_SWEET_FEMALE_HINTS = listOf("hia", "hie", "cfn", "hif", "sfm", "ene")
+    private val GENERAL_FEMALE_HINTS = listOf("female", "woman", "f00", "f01", "f02", "fem")
+    private val MALE_HINTS = listOf("male", "man", "hib", "hic", "hid", "hm", "m00", "m01")
+
+    fun scoreVoice(
+        voiceName: String,
+        language: String,
+        country: String,
+        features: Set<String>,
+        isNetworkRequired: Boolean,
+        quality: Int,
+        targetLang: String,
+        preferSweetNeural: Boolean,
+        isOnline: Boolean
+    ): Int {
+        var score = 0
+        val name = voiceName.lowercase(Locale.ROOT)
+        val lang = language.lowercase(Locale.ROOT)
+        val ctry = country.uppercase(Locale.ROOT)
+        val joinedFeatures = features.joinToString(" ").lowercase(Locale.ROOT)
+
+        val isNotInstalled = features.any { it.equals("notInstalled", ignoreCase = true) } ||
+            joinedFeatures.contains("notinstalled")
+        if (isNotInstalled) score -= 500
+
+        if (lang == "hi") score += 100
+        if (lang == targetLang) score += 20
+        if (ctry == "IN") score += 40
+        if (quality >= Voice.QUALITY_HIGH) score += 20
+
+        if (preferSweetNeural) {
+            if (isOnline && !isNotInstalled) {
+                if (isNetworkRequired || name.contains("network") || name.contains("neural") || name.contains("hd")) {
+                    score += 45
+                }
+            } else {
+                if (!isNetworkRequired) score += 40 else score -= 80
+            }
+        } else {
+            // Classic FEMALE_HINDI offline-first preference
+            if (!isNetworkRequired) score += 35
+        }
+
+        if (TOP_SWEET_FEMALE_HINTS.any { name.contains(it) || joinedFeatures.contains(it) }) {
+            score += 65
+        } else if (GENERAL_FEMALE_HINTS.any { name.contains(it) || joinedFeatures.contains(it) }) {
+            score += 45
+        }
+
+        if (MALE_HINTS.any { name.contains(it) || joinedFeatures.contains(it) }) {
+            score -= 60
+        }
+
+        return score
+    }
+}
+
+/**
+ * Manages Android TextToSpeech (including Sweet Neural HD ranking) and optional
+ * offline Sherpa-ONNX neural TTS playback, with audio focus & immediate interruption.
  */
 class TextToSpeechManager(
     context: Context,
-    private val audioController: AudioManagerController
+    private val audioController: AudioManagerController,
+    private val sherpaEngine: SherpaTtsEngine? = null
 ) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
@@ -42,6 +108,8 @@ class TextToSpeechManager(
 
     private var tts: TextToSpeech? = TextToSpeech(appContext, this)
     private var useCommunicationAudioRoute = false
+    @Volatile
+    private var lastSpeechUsedSherpa = false
 
     private val utteranceCallbacks = ConcurrentHashMap<String, () -> Unit>()
 
@@ -122,12 +190,75 @@ class TextToSpeechManager(
         queueMode: Int = TextToSpeech.QUEUE_FLUSH,
         onDone: (() -> Unit)? = null
     ) {
-        val cleanText = MarkdownSpeechFormatter.toPlainSpeechText(text)
+        val cleanText = MarkdownSpeechFormatter.toConversationalSpeechText(
+            markdown = text,
+            addNaturalPauses = true
+        )
         if (cleanText.isEmpty()) {
             onDone?.invoke()
             return
         }
 
+        if (settings.voicePreference == VoicePreference.OFFLINE_NEURAL && sherpaEngine != null) {
+            if (queueMode == TextToSpeech.QUEUE_FLUSH) {
+                utteranceCallbacks.clear()
+                runCatching { tts?.stop() }
+            }
+            val started = sherpaEngine.speak(
+                text = cleanText,
+                preferredModelId = settings.sherpaModelId,
+                speakerId = settings.sherpaSpeakerId,
+                speed = settings.speechRate,
+                useCommunicationRoute = useCommunicationRoute,
+                queueMode = queueMode,
+                onStart = {
+                    _isSpeaking.value = true
+                    _lastError.value = null
+                    _activeVoiceLabel.value = sherpaEngine.activeModelLabel(
+                        settings.sherpaModelId,
+                        settings.sherpaSpeakerId
+                    ) ?: "Offline Neural TTS"
+                },
+                onDone = {
+                    _isSpeaking.value = false
+                    onDone?.invoke()
+                },
+                onError = { err ->
+                    _lastError.value = err
+                    _isSpeaking.value = false
+                    // Fallback gracefully to Android Sweet Neural TTS if Sherpa failed on utterance
+                    speakAndroidTts(
+                        cleanText = cleanText,
+                        settings = settings.copy(voicePreference = VoicePreference.SWEET_NEURAL),
+                        useCommunicationRoute = useCommunicationRoute,
+                        queueMode = TextToSpeech.QUEUE_FLUSH,
+                        onDone = onDone
+                    )
+                }
+            )
+            if (started) {
+                lastSpeechUsedSherpa = true
+                return
+            }
+        }
+
+        lastSpeechUsedSherpa = false
+        speakAndroidTts(
+            cleanText = cleanText,
+            settings = settings,
+            useCommunicationRoute = useCommunicationRoute,
+            queueMode = queueMode,
+            onDone = onDone
+        )
+    }
+
+    private fun speakAndroidTts(
+        cleanText: String,
+        settings: AssistantSettings,
+        useCommunicationRoute: Boolean,
+        queueMode: Int,
+        onDone: (() -> Unit)?
+    ) {
         runOnMain {
             val engine = tts
             if (!_isReady.value || engine == null) {
@@ -138,6 +269,7 @@ class TextToSpeechManager(
 
             if (queueMode == TextToSpeech.QUEUE_FLUSH) {
                 utteranceCallbacks.clear()
+                sherpaEngine?.stop()
             }
 
             if (useCommunicationAudioRoute != useCommunicationRoute) {
@@ -174,6 +306,13 @@ class TextToSpeechManager(
      * once the entire queued response has finished speaking.
      */
     fun enqueueCompletionMarker(onDone: () -> Unit) {
+        if (lastSpeechUsedSherpa && sherpaEngine != null) {
+            sherpaEngine.enqueueCompletionMarker {
+                _isSpeaking.value = false
+                onDone()
+            }
+            return
+        }
         runOnMain {
             val engine = tts
             if (!_isReady.value || engine == null) {
@@ -194,6 +333,8 @@ class TextToSpeechManager(
      * Immediately interrupts active speech output (e.g., when user starts speaking).
      */
     fun stop() {
+        sherpaEngine?.stop()
+        lastSpeechUsedSherpa = false
         runOnMain {
             utteranceCallbacks.clear()
             _isSpeaking.value = false
@@ -203,9 +344,11 @@ class TextToSpeechManager(
     }
 
     /**
-     * Releases the TextToSpeech engine and audio focus.
+     * Releases both Android TTS and Sherpa-ONNX engines and audio focus.
      */
     fun destroy() {
+        sherpaEngine?.destroy()
+        lastSpeechUsedSherpa = false
         runOnMain {
             utteranceCallbacks.clear()
             _isSpeaking.value = false
@@ -223,8 +366,8 @@ class TextToSpeechManager(
      * Reloads available Hindi/English TTS voices from the system engine.
      */
     fun refreshVoices(settings: AssistantSettings = AssistantSettings()) {
-        val engine = tts ?: return
-        val voices = runCatching { engine.voices }.getOrNull().orEmpty()
+        val engine = tts
+        val voices = runCatching { engine?.voices }.getOrNull().orEmpty()
         val relevant = voices
             .filter { voice ->
                 val lang = voice.locale.language.lowercase(Locale.ROOT)
@@ -239,7 +382,7 @@ class TextToSpeechManager(
             )
             .map { voice ->
                 val tag = voice.locale.toLanguageTag()
-                val netSuffix = if (voice.isNetworkConnectionRequired) " (Net)" else " (Local)"
+                val netSuffix = if (voice.isNetworkConnectionRequired) " (Net HD)" else " (Local)"
                 TtsVoiceOption(
                     name = voice.name,
                     localeTag = tag,
@@ -248,6 +391,14 @@ class TextToSpeechManager(
                 )
             }
         _availableVoices.value = relevant
+
+        if (settings.voicePreference == VoicePreference.OFFLINE_NEURAL && sherpaEngine != null) {
+            val sherpaLabel = sherpaEngine.activeModelLabel(settings.sherpaModelId, settings.sherpaSpeakerId)
+            if (sherpaLabel != null) {
+                _activeVoiceLabel.value = sherpaLabel
+                return
+            }
+        }
 
         val best = selectBestVoice(voices, settings)
         _activeVoiceLabel.value = best?.let { "${it.locale.toLanguageTag()} (${it.name})" }
@@ -292,7 +443,6 @@ class TextToSpeechManager(
             } ?: voices.firstOrNull { it.locale.language.equals(langPrefix, ignoreCase = true) }
         }
 
-        // FEMALE_HINDI preference: rank Hindi India female/natural local voices highest
         val targetLang = if (settings.language == AssistantLanguage.ENGLISH) "en" else "hi"
         val candidates = voices.filter {
             it.locale.language.equals(targetLang, ignoreCase = true) ||
@@ -300,29 +450,32 @@ class TextToSpeechManager(
         }
         if (candidates.isEmpty()) return null
 
-        return candidates.maxByOrNull { scoreFemaleHindiVoice(it, targetLang) }
+        val online = isNetworkOnline()
+        val preferSweetNeural = settings.voicePreference == VoicePreference.SWEET_NEURAL ||
+            settings.voicePreference == VoicePreference.OFFLINE_NEURAL
+        return candidates.maxByOrNull { voice ->
+            TtsVoiceRanker.scoreVoice(
+                voiceName = voice.name,
+                language = voice.locale.language,
+                country = voice.locale.country,
+                features = voice.features.orEmpty(),
+                isNetworkRequired = voice.isNetworkConnectionRequired,
+                quality = voice.quality,
+                targetLang = targetLang,
+                preferSweetNeural = preferSweetNeural,
+                isOnline = online
+            )
+        }
     }
 
-    private fun scoreFemaleHindiVoice(voice: Voice, targetLang: String): Int {
-        var score = 0
-        val name = voice.name.lowercase(Locale.ROOT)
-        val lang = voice.locale.language.lowercase(Locale.ROOT)
-        val country = voice.locale.country.uppercase(Locale.ROOT)
-        val features = voice.features.joinToString(" ").lowercase(Locale.ROOT)
-
-        if (lang == "hi") score += 100
-        if (lang == targetLang) score += 20
-        if (country == "IN") score += 40
-        if (!voice.isNetworkConnectionRequired) score += 30
-        if (voice.quality >= Voice.QUALITY_HIGH) score += 15
-
-        // Heuristic female voice markers used across Android / Google TTS voice packs
-        val femaleHints = listOf("female", "woman", "hia", "hie", "cfn", "f00", "f01", "f02")
-        val maleHints = listOf("male", "man", "hib", "hic", "hid", "m00", "m01")
-        if (femaleHints.any { name.contains(it) || features.contains(it) }) score += 50
-        if (maleHints.any { name.contains(it) || features.contains(it) }) score -= 40
-
-        return score
+    @SuppressLint("MissingPermission")
+    private fun isNetworkOnline(): Boolean {
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private fun handleUtteranceError(utteranceId: String?, message: String) {

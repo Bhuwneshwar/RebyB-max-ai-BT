@@ -3,6 +3,7 @@
 .kotlin/
 build/
 app/build/
+app/libs/*.aar
 */build/
 *.iml
 .idea/

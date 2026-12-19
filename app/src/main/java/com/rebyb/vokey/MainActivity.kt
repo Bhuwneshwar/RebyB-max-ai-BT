@@ -30,6 +30,8 @@ import com.rebyb.vokey.ai.CameraCaptureTools
 import com.rebyb.vokey.ai.EmailNotificationStore
 import com.rebyb.vokey.ai.EmailReaderExecutor
 import com.rebyb.vokey.ai.Phase2PhoneAndSystemTools
+import com.rebyb.vokey.ai.RemoteModelCatalogClient
+import com.rebyb.vokey.ai.RemoteModelOption
 import com.rebyb.vokey.audio.BondedBluetoothDevice
 import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.service.VoiceAssistantService
@@ -125,7 +127,8 @@ class MainActivity : ComponentActivity() {
         bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
         aiClient = AIClient(
             memoryManager = app.memoryManager,
-            toolExecutor = app.aiToolExecutor
+            toolExecutor = app.aiToolExecutor,
+            personaManager = app.personaManager
         )
         handleAutoStartIntent(intent)
 
@@ -134,6 +137,13 @@ class MainActivity : ComponentActivity() {
                 val settings by app.settingsManager.settings.collectAsState()
                 val messages by app.conversationManager.messages.collectAsState()
                 val memories by app.memoryManager.memories.collectAsState()
+                val personas by app.personaManager.personas.collectAsState()
+                val activePersonaId by app.personaManager.activePersonaId.collectAsState()
+                val activePersona = remember(personas, activePersonaId) {
+                    personas.firstOrNull { it.id == activePersonaId } ?: personas.first()
+                }
+                val sherpaDownloadState by app.sherpaTtsModelManager.downloadState.collectAsState()
+                val installedSherpaModels by app.sherpaTtsModelManager.installedModelIds.collectAsState()
                 val toolGroups by app.toolGroupManager.groups.collectAsState()
                 val notesList by app.notesAndTodoManager.notes.collectAsState()
                 val todosList by app.notesAndTodoManager.todos.collectAsState()
@@ -159,6 +169,9 @@ class MainActivity : ComponentActivity() {
                 var aiTestResult by remember { mutableStateOf<String?>(null) }
                 var isTestingEmail by remember { mutableStateOf(false) }
                 var emailTestResult by remember { mutableStateOf<String?>(null) }
+                var isFetchingModels by remember { mutableStateOf(false) }
+                var fetchedModels by remember { mutableStateOf<List<RemoteModelOption>>(emptyList()) }
+                var modelsFetchError by remember { mutableStateOf<String?>(null) }
 
                 val aiStatus = remember(settings) {
                     app.settingsManager.getAiConnectionStatus(settings)
@@ -242,6 +255,8 @@ class MainActivity : ComponentActivity() {
                             isForegroundServiceActive = serviceState.isServiceRunning,
                             wakeWordModelState = wakeWordModelState,
                             settings = settings,
+                            personas = personas,
+                            activePersona = activePersona,
                             bluetoothStatus = bluetoothStatus,
                             aiStatus = aiStatus,
                             messages = messages,
@@ -250,6 +265,9 @@ class MainActivity : ComponentActivity() {
                             partialTranscript = serviceState.partialTranscript,
                             speechError = serviceState.errorMessage,
                             rmsLevel = serviceState.rmsLevel,
+                            onSelectPersona = { personaId ->
+                                app.applyPersonaSelection(personaId)
+                            },
                             onStartListening = {
                                 app.bluetoothAudioManager.refreshStatus()
                                 val granted = checkMicPermission()
@@ -324,6 +342,10 @@ class MainActivity : ComponentActivity() {
                         SettingsScreen(
                             settings = settings,
                             memories = memories,
+                            personas = personas,
+                            activePersona = activePersona,
+                            sherpaDownloadState = sherpaDownloadState,
+                            installedSherpaModels = installedSherpaModels,
                             bluetoothStatus = bluetoothStatus,
                             hasBluetoothConnectPermission = hasBtPermission,
                             hasCallingPermissions = hasCallingPermissions,
@@ -344,10 +366,47 @@ class MainActivity : ComponentActivity() {
                             isTtsSpeaking = serviceState.isTtsSpeaking,
                             isTestingAi = isTestingAi,
                             aiTestResult = aiTestResult,
+                            isFetchingModels = isFetchingModels,
+                            fetchedModels = fetchedModels,
+                            modelsFetchError = modelsFetchError,
                             isTestingEmail = isTestingEmail,
                             emailTestResult = emailTestResult,
-                            onUpdateSettings = app.settingsManager::updateSettings,
-                            onSelectAiProvider = app.settingsManager::selectAiProvider,
+                            onUpdateSettings = { transform ->
+                                app.settingsManager.updateSettings(transform)
+                                boundService?.refreshTtsVoices()
+                            },
+                            onSelectAiProvider = { provider ->
+                                app.settingsManager.selectAiProvider(provider)
+                                fetchedModels = emptyList()
+                                modelsFetchError = null
+                            },
+                            onFetchAiModels = {
+                                if (!isFetchingModels) {
+                                    isFetchingModels = true
+                                    modelsFetchError = null
+                                    val snap = app.settingsManager.settings.value
+                                    uiScope.launch {
+                                        val res = withContext(Dispatchers.IO) {
+                                            RemoteModelCatalogClient.fetchModels(
+                                                providerType = snap.aiProvider,
+                                                currentEndpoint = snap.aiEndpoint,
+                                                apiKey = snap.aiApiKey
+                                            )
+                                        }
+                                        res.fold(
+                                            onSuccess = { list -> fetchedModels = list },
+                                            onFailure = { err ->
+                                                modelsFetchError = err.message ?: "Models fetch failed"
+                                            }
+                                        )
+                                        isFetchingModels = false
+                                    }
+                                }
+                            },
+                            onClearFetchedModels = {
+                                fetchedModels = emptyList()
+                                modelsFetchError = null
+                            },
                             onOpenBuiltInTools = {
                                 previousBeforeOverlay = AppDestination.SETTINGS
                                 destination = AppDestination.BUILTIN_TOOLS
@@ -467,7 +526,33 @@ class MainActivity : ComponentActivity() {
                                 stopVoiceForegroundService()
                                 app.wakeWordModelManager.deleteModel()
                             },
+                            onSelectPersona = { personaId ->
+                                app.applyPersonaSelection(personaId)
+                            },
+                            onSavePersona = { profile ->
+                                val saved = app.personaManager.savePersona(profile)
+                                app.applyPersonaSelection(saved.id)
+                            },
+                            onDeleteCustomPersona = { id ->
+                                if (app.personaManager.deleteCustomPersona(id)) {
+                                    app.applyPersonaSelection(app.personaManager.activePersona().id)
+                                }
+                            },
+                            onResetBuiltInPersona = { id ->
+                                app.personaManager.resetBuiltInPersona(id)?.let { reset ->
+                                    if (app.personaManager.activePersonaId.value == reset.id) {
+                                        app.applyPersonaSelection(reset.id)
+                                    }
+                                }
+                            },
+                            onDownloadSherpaModel = { modelId ->
+                                app.sherpaTtsModelManager.downloadModel(modelId)
+                            },
+                            onDeleteSherpaModel = { modelId ->
+                                app.sherpaTtsModelManager.deleteModel(modelId)
+                            },
                             onTestTtsVoice = {
+                                boundService?.refreshTtsVoices()
                                 boundService?.speakVoiceSample()
                             },
                             onStopTtsVoice = {

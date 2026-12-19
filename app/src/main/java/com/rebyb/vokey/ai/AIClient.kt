@@ -18,7 +18,8 @@ class AIClient(
     private val openAiProvider: AIProvider = OpenAICompatibleProvider(),
     private val geminiNativeProvider: AIProvider = GeminiNativeProvider(),
     private val memoryManager: MemoryManager? = null,
-    private val toolExecutor: AIToolExecutor? = null
+    private val toolExecutor: AIToolExecutor? = null,
+    private val personaManager: PersonaManager? = null
 ) {
 
     /**
@@ -163,8 +164,19 @@ class AIClient(
         settings: AssistantSettings,
         includeTools: Boolean
     ): AIRequestConfig {
-        val basePrompt = settings.customSystemPrompt.trim().ifEmpty {
-            AIRequestConfig.DEFAULT_SYSTEM_PROMPT
+        val activePersona = personaManager?.activePersona()
+        val customExtra = settings.customSystemPrompt.trim()
+        val basePrompt = if (activePersona != null) {
+            buildString {
+                append("[Active Persona: ").append(activePersona.name).append("]\n")
+                append(activePersona.systemPrompt)
+                if (customExtra.isNotEmpty()) {
+                    append("\n\nAdditional Boss Instructions:\n")
+                    append(customExtra)
+                }
+            }
+        } else {
+            customExtra.ifEmpty { AIRequestConfig.DEFAULT_SYSTEM_PROMPT }
         }
 
         val languageInstruction = when (settings.language) {

@@ -61,6 +61,11 @@ enum class AiProviderType(
         defaultEndpoint = "https://openrouter.ai/api/v1/chat/completions",
         defaultModel = "openai/gpt-4o-mini"
     ),
+    OPENCODE(
+        label = "OpenCode",
+        defaultEndpoint = "https://opencode.ai/inference/openai/v1/chat/completions",
+        defaultModel = "big-pickle"
+    ),
     CUSTOM(
         label = "Custom",
         defaultEndpoint = "",
@@ -72,7 +77,9 @@ enum class AiProviderType(
  * Voice profile preference for Text-to-Speech.
  */
 enum class VoicePreference(val label: String) {
-    FEMALE_HINDI("Female Hindi (Preferred)"),
+    SWEET_NEURAL("Android Sweet Neural (HD Online Preferred)"),
+    FEMALE_HINDI("Android Female Hindi (Offline Preferred)"),
+    OFFLINE_NEURAL("Sherpa-ONNX Offline Neural (Priyamvada / Kokoro)"),
     SYSTEM_DEFAULT("System Default Voice")
 }
 
@@ -108,10 +115,12 @@ data class AssistantSettings(
     val enableCallAnnouncer: Boolean = true,
     val silenceRingtoneOnCallAnnounce: Boolean = true,
     val language: AssistantLanguage = AssistantLanguage.HINGLISH,
-    val voicePreference: VoicePreference = VoicePreference.FEMALE_HINDI,
+    val voicePreference: VoicePreference = VoicePreference.SWEET_NEURAL,
     val selectedTtsVoiceName: String = "",
-    val speechRate: Float = 1.0f,
-    val speechPitch: Float = 1.05f,
+    val sherpaModelId: String = "priyamvada",
+    val sherpaSpeakerId: Int = 31,
+    val speechRate: Float = 0.96f,
+    val speechPitch: Float = 1.12f,
     val conversationMode: ConversationMode = ConversationMode.CONTINUOUS,
     val preferBluetoothAudio: Boolean = true,
     val autoStartOnBluetoothConnect: Boolean = false,

@@ -58,6 +58,13 @@ export ANDROID_SDK_ROOT="/root/android-sdk"
 
 cd "$PROJECT_DIR"
 
+SHERPA_AAR="$PROJECT_DIR/app/libs/sherpa-onnx-2.0.4.aar"
+if [ ! -f "$SHERPA_AAR" ]; then
+  echo "Downloading sherpa-onnx-2.0.4.aar..."
+  mkdir -p "$PROJECT_DIR/app/libs"
+  curl -fL "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" -o "$SHERPA_AAR"
+fi
+
 echo "Running $TASK in $PROJECT_DIR ..."
 ./gradlew "$TASK" --no-daemon --console=plain ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"}
 
