@@ -71,12 +71,14 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | --- | --- |
 | `RebyBVokeyApp.kt` | Application singleton container for managers and Bluetooth monitoring. |
 | `MainActivity.kt` | Compose UI host, permission launchers, service binding, AI connection test trigger. |
-| `service/VoiceAssistantService.kt` | Foreground `microphone` service, non-dismissible active notification (`FLAG_NO_CLEAR` + `ACTION_RESTORE_NOTIFICATION`), `PARTIAL_WAKE_LOCK`, full voice/AI/TTS/standby state machine, BT auto-start/stop flags, and Bluetooth incoming-call voice announcement/decision loop. |
+| `service/VoiceAssistantService.kt` | Foreground `microphone|location|camera` (conditional on granted permissions) service, non-dismissible active notification (`FLAG_NO_CLEAR` + `ACTION_RESTORE_NOTIFICATION`), `PARTIAL_WAKE_LOCK`, full voice/AI/TTS/standby state machine, BT auto-start/stop flags, and Bluetooth incoming-call voice announcement/decision loop. |
 | `service/VokeyCallScreeningService.kt` | `CallScreeningService` (`ROLE_CALL_SCREENING`): checks if a Bluetooth headset is connected, silences ringtone (`setSilenceCall`), resolves caller name, and triggers `VoiceAssistantService` announcement. |
+| `service/VokeyEmailNotificationListenerService.kt` | `NotificationListenerService`: captures incoming email notifications (Gmail, Outlook, Yahoo, K-9, etc.) locally for `get_latest_email`. |
 | `wakeword/WakeWordModelManager.kt` | Downloads (`vosk-model-small-en-in-0.4.zip`, ~36 MB) or imports ZIP into `filesDir/models/wakeword` with Zip-Slip protection & validation (`am/final.mdl`, `conf/mfcc.conf`). |
 | `wakeword/WakeWordDetector.kt` | `AudioRecord` + Vosk grammar keyword spotter, RMS metering, sensitivity mapping, deadlock-free stop & mic release. |
 | `speech/SpeechRecognizerManager.kt` | Main-Looper `SpeechRecognizer` wrapper (standard + Android 12+ `createOnDeviceSpeechRecognizer`), live partial transcripts, RMS level, Hinglish error mapping. |
-| `speech/TextToSpeechManager.kt` | `TextToSpeech` wrapper with female `hi-IN` scoring, rate/pitch control, `AudioManagerController` focus, `enqueueCompletionMarker`, immediate `stop()` interruption. |
+| `speech/TextToSpeechManager.kt` | `TextToSpeech` wrapper with female `hi-IN` scoring, `MarkdownSpeechFormatter` plain-text conversion, rate/pitch control, `AudioManagerController` focus, `enqueueCompletionMarker`, immediate `stop()` interruption. |
+| `speech/MarkdownSpeechFormatter.kt` | Pure Kotlin converter stripping Markdown formatting (headings, bold/italic, code blocks, links, tables, bullets) into clean plain text before TTS playback. |
 | `speech/ActivationSoundPlayer.kt` | Non-blocking `ToneGenerator` chime on wake-word detection. |
 | `audio/BluetoothAudioManager.kt` | Separately inspects `GET_DEVICES_INPUTS` and `GET_DEVICES_OUTPUTS`; routes HFP/SCO & LE Audio via `setCommunicationDevice` (API 31+) or SCO fallback; exposes bonded devices; emits connect/disconnect callbacks. |
 | `audio/BluetoothAutoStartReceiver.kt` | Manifest receiver & `BluetoothAutoStartCoordinator` + `BluetoothDeviceMatcher`: auto-starts listening when a target Bluetooth headphone connects (with Android 14/15 tap-to-start notification fallback) and auto-stops when it disconnects (toggle-gated). |
@@ -84,7 +86,13 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `ai/AIProvider.kt` | `OpenAICompatibleProvider` (SSE + tool_calls streaming) and `GeminiNativeProvider` (`:generateContent` + functionDeclarations/functionCall), with 15s/35s timeouts and HTTP status mapping. |
 | `ai/AIClient.kt` | Provider router, custom system prompt + long-term memory injection, tool-calling execution loop (with HTTP 400 fallback), configurable temperature/context turns, 2-retry transient backoff, and `testConnection()`. |
 | `ai/MemoryManager.kt` | Persistent long-term user facts (`SharedPreferences` `"rebyb_vokey_memory"`, max 50 items) injected into AI system prompt and manageable via UI or AI tools. |
-| `ai/AIToolRegistry.kt` | `AndroidAIToolExecutor`: on-device tools (`get_current_datetime`, `get_device_status`, `open_app`, `set_bluetooth`, `remember_fact`, `forget_fact`, `trigger_automation`, `search_contact`, `call_phone_number`, `reject_call`, plus dynamic MCP-style Tool Group discovery and `execute_group_tool`). |
+| `ai/AIToolRegistry.kt` | `AndroidAIToolExecutor` + `inspectBuiltInTools`: full suite of 30+ built-in on-device tools (Device/Flashlight/Wait/BT, Math/Weather/Web/Scrape/HTTP, Notes & Todo CRUD, Location/Wi-Fi, SMS/CallLog, Audio Recording, Shell, Email, Camera, Contacts/Calling) + MCP-style Tool Groups. |
+| `ai/MathEvaluator.kt` | Pure Kotlin arithmetic & scientific math evaluator (`+ - * / % ^ () sqrt sin cos tan log ln`, `% of`). |
+| `ai/NotesAndTodoManager.kt` | Shared `NotesTodoEngine` + `SharedPreferences` persistence (`rebyb_vokey_notes_todos`) backing both AI CRUD tools and `NotesTodosScreen` UI. |
+| `ai/WebAndUtilityTools.kt` | Keyless Open-Meteo weather, DuckDuckGo web search, HTML scraper, HTTP client, `CameraManager` torch flashlight, and bounded wait timer. |
+| `ai/Phase2PhoneAndSystemTools.kt` | On-device Wi-Fi info, GPS/Network location, `READ_SMS`/`SEND_SMS`, `READ_CALL_LOG`, `MediaRecorder` `.m4a` recording, and guarded `sh -c` shell executor. |
+| `ai/EmailReaderManager.kt` | Combined `get_latest_email` executor supporting TLS `SSLSocket` IMAP (`BODY.PEEK`) and `EmailNotificationStore` notification cache fallback. |
+| `ai/CameraCaptureTools.kt` | `Camera2` JPEG capture (`take_photo` rear, `take_selfie` front) saving to `Pictures/RebyB-Vokey` with Android 15 lock-policy error handling. |
 | `ai/ToolGroupManager.kt` | User-defined MCP-style `IntentToolGroup` → `IntentToolItem` → `IntentToolParam` CRUD, JSON persistence, identifier sanitization, pure-Kotlin JSON schema importer (OpenAI/Gemini/Anthropic/Vokey), and required-param validation. |
 | `ui/ToolGroupsScreen.kt` | Dark Compose UI for creating, editing, saving, toggling, importing JSON schemas, editing parameters, and test-broadcasting Intent Tool Groups. |
 | `ai/ContactsHelper.kt` | Filtered `ContactsContract` lookup (SQL `LIKE` + Devanagari transliteration/phonetic fallback, max 5 results) and `TelecomManager.placeCall` / `ACTION_CALL` / `ACTION_DIAL` outgoing call placement. |
@@ -92,8 +100,10 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `conversation/VoiceCommandClassifier.kt` | Classifies `"Vokey sleep"`, `"Goodbye"`, and `"Stop listening"` phrases. |
 | `settings/SettingsManager.kt` | `StateFlow<AssistantSettings>` persisted in `MODE_PRIVATE` `SharedPreferences` (API keys stored locally only, never hardcoded). |
 | `ui/AssistantModels.kt` | Data models and enums (`AssistantStatus`, `ConversationMode`, `AssistantLanguage`, `AiProviderType`, `VoicePreference`, `BluetoothStatus`, `AssistantSettings`, `ConversationMessage`). |
-| `ui/AssistantScreen.kt` | Dark UI main screen: branding, BT & AI pills, `MicOrbAnimation`, Start/Stop buttons, wake-word model downloader card, permission/error banners, history list. |
-| `ui/SettingsScreen.kt` | Dark Settings screen: wake word & sensitivity, Vosk model manager, AI provider/endpoint/model/key + Test Connection, language/voice/rate/pitch + Test Hindi Voice, conversation mode, Bluetooth status/permission, Battery Optimization status & shortcut. |
+| `ui/AssistantScreen.kt` | Dark UI main screen: branding, BT & AI pills, `Notes & Todos` & `Built-in Tools` quick pills, `MicOrbAnimation`, Start/Stop buttons, wake-word model downloader card, permission/error banners, history list. |
+| `ui/BuiltInToolsScreen.kt` | Live built-in tools inventory screen showing search, category filters, params, readiness/permission status, and Screen-OFF capability. |
+| `ui/NotesTodosScreen.kt` | Interactive dark UI with `Notes` & `Todos` tabs (create, search, filter, edit, toggle, delete) synced live with AI CRUD tools. |
+| `ui/SettingsScreen.kt` | Dark Settings screen: wake word, Vosk model manager, AI provider/key, AI tools toggles & permissions (Location, SMS/CallLog, Camera, Shell), Email Reader (Notification Access + IMAP), voice/TTS, Bluetooth auto-start/stop & device picker, Battery Optimization shortcut. |
 | `ui/components/MicOrbAnimation.kt` | Custom Compose `Canvas` animated microphone orb reactive to status and RMS level. |
 | `ui/theme/Theme.kt` | Dark Material 3 color scheme (`RebyBVokeyTheme`). |
 
@@ -101,8 +111,10 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 
 ## 5. Manifest Permissions & Android Platform Constraints
 Declared in `app/src/main/AndroidManifest.xml`:
-- `RECORD_AUDIO`, `INTERNET`, `WAKE_LOCK`, `MODIFY_AUDIO_SETTINGS`
-- `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` (with `android:foregroundServiceType="microphone"` on `VoiceAssistantService`)
+- `RECORD_AUDIO`, `INTERNET`, `WAKE_LOCK`, `MODIFY_AUDIO_SETTINGS`, `CAMERA`
+- `ACCESS_WIFI_STATE`, `ACCESS_NETWORK_STATE`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`
+- `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE`, `FOREGROUND_SERVICE_LOCATION`, `FOREGROUND_SERVICE_CAMERA` (`VoiceAssistantService` requests `location|camera` types conditionally only when those runtime permissions are granted)
+- `READ_SMS`, `SEND_SMS`, `READ_CALL_LOG`, `READ_CONTACTS`, `CALL_PHONE`, `ANSWER_PHONE_CALLS`, `READ_PHONE_STATE` (`BIND_NOTIFICATION_LISTENER_SERVICE` on `VokeyEmailNotificationListenerService`)
 - `POST_NOTIFICATIONS` (Android 13+), `SYSTEM_ALERT_WINDOW` (optional background popup / auto-start exemption)
 - `BLUETOOTH`, `BLUETOOTH_ADMIN` (`maxSdkVersion="30"`), `BLUETOOTH_CONNECT` (Android 12+)
 - `<queries>` for `android.speech.RecognitionService` and `android.intent.action.TTS_SERVICE`
@@ -117,7 +129,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 - **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
 - **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
 - **Commands**:
-  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 20/20 passing)
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 29/29 passing)
   - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
   - `bash ./build.sh release --offline` → builds & verifies release APK
 - **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
@@ -125,7 +137,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 ---
 
 ## 7. Current Status & Planned Next Work
-- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Non-Dismissible Active Notification + MCP-Style Intent Tool Groups (with Param Edit & JSON Schema Paste/Import) + Bluetooth Incoming Call Announcer + Built-in `reject_call` & `set_bluetooth` (MacroDroid intent + confirmed check / system popup fallback) + Particular Bluetooth Device Auto-Start & Auto-Stop toggles.
+- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Non-Dismissible Active Notification + MCP-Style Intent Tool Groups (with Param Edit & JSON Schema Paste/Import) + Bluetooth Incoming Call Announcer + Built-in `reject_call` & `set_bluetooth` + Particular Bluetooth Device Auto-Start & Auto-Stop toggles + Built-in Tools Phases 1–3 (`BuiltInToolsScreen`, `MarkdownSpeechFormatter` TTS, `calculate`, `flashlight_on/off`, `wait_seconds`, `get_weather`, `web_search`, `scrape_url`, `http_request`, `Notes & Todo CRUD` + UI, `get_wifi_info`, `get_location`, `read_sms`, `send_sms`, `get_call_log`, `record_audio`, `run_shell`, `get_latest_email` IMAP+Notification, `take_photo`, `take_selfie`).
 - **Pending / Discussed Next Feature** *(not yet implemented)*: Dedicated Tasker Plugin Event (`com.joaomgcd:taskerpluginlibrary`) + Wake-Word (`"Max"`) Broadcast Intent trigger (`ACTION_WAKE_WORD_DETECTED`) — planned earlier and paused pending user confirmation.
 
 ---

@@ -29,6 +29,8 @@ import com.rebyb.vokey.R
 import com.rebyb.vokey.RebyBVokeyApp
 import com.rebyb.vokey.ai.AIClient
 import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.ai.CameraCaptureTools
+import com.rebyb.vokey.ai.Phase2PhoneAndSystemTools
 import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.conversation.CallVoiceDecision
 import com.rebyb.vokey.conversation.VoiceCommandClassifier
@@ -889,11 +891,18 @@ class VoiceAssistantService : Service() {
 
     private fun postForegroundNotification(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            var fgTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            if (Phase2PhoneAndSystemTools.hasLocationPermission(this)) {
+                fgTypes = fgTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            if (CameraCaptureTools.hasCameraPermission(this)) {
+                fgTypes = fgTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            }
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                fgTypes
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)

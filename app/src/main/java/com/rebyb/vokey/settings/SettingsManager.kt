@@ -38,7 +38,11 @@ class SettingsManager(context: Context) {
             aiApiKey = updated.aiApiKey.trim(),
             aiModel = updated.aiModel.trim(),
             aiTemperature = updated.aiTemperature.coerceIn(0.0f, 1.5f),
-            maxContextTurns = updated.maxContextTurns.coerceIn(4, 30)
+            maxContextTurns = updated.maxContextTurns.coerceIn(4, 30),
+            imapHost = updated.imapHost.trim().ifEmpty { "imap.gmail.com" },
+            imapPort = updated.imapPort.coerceIn(1, 65535),
+            imapEmail = updated.imapEmail.trim(),
+            imapAppPassword = updated.imapAppPassword.trim()
         )
         saveSettings(sanitized)
         _settings.value = sanitized
@@ -117,6 +121,15 @@ class SettingsManager(context: Context) {
             enableMemoryTools = prefs.getBoolean(KEY_ENABLE_MEMORY_TOOLS, true),
             enableAutomationTool = prefs.getBoolean(KEY_ENABLE_AUTOMATION_TOOL, true),
             enableCallingTools = prefs.getBoolean(KEY_ENABLE_CALLING_TOOLS, true),
+            enableSmsAndCallLogTools = prefs.getBoolean(KEY_ENABLE_SMS_CALLLOG_TOOLS, true),
+            enableLocationAndWifiTools = prefs.getBoolean(KEY_ENABLE_LOCATION_WIFI_TOOLS, true),
+            enableCameraTools = prefs.getBoolean(KEY_ENABLE_CAMERA_TOOLS, true),
+            enableEmailTool = prefs.getBoolean(KEY_ENABLE_EMAIL_TOOL, true),
+            imapHost = prefs.getString(KEY_IMAP_HOST, "imap.gmail.com") ?: "imap.gmail.com",
+            imapPort = prefs.getInt(KEY_IMAP_PORT, 993),
+            imapEmail = prefs.getString(KEY_IMAP_EMAIL, "") ?: "",
+            imapAppPassword = prefs.getString(KEY_IMAP_APP_PASSWORD, "") ?: "",
+            enableShellTool = prefs.getBoolean(KEY_ENABLE_SHELL_TOOL, false),
             enableCustomToolGroups = prefs.getBoolean(KEY_ENABLE_CUSTOM_TOOL_GROUPS, true),
             enableCallAnnouncer = prefs.getBoolean(KEY_ENABLE_CALL_ANNOUNCER, true),
             silenceRingtoneOnCallAnnounce = prefs.getBoolean(KEY_SILENCE_RINGTONE_ON_CALL, true),
@@ -152,6 +165,15 @@ class SettingsManager(context: Context) {
             .putBoolean(KEY_ENABLE_MEMORY_TOOLS, settings.enableMemoryTools)
             .putBoolean(KEY_ENABLE_AUTOMATION_TOOL, settings.enableAutomationTool)
             .putBoolean(KEY_ENABLE_CALLING_TOOLS, settings.enableCallingTools)
+            .putBoolean(KEY_ENABLE_SMS_CALLLOG_TOOLS, settings.enableSmsAndCallLogTools)
+            .putBoolean(KEY_ENABLE_LOCATION_WIFI_TOOLS, settings.enableLocationAndWifiTools)
+            .putBoolean(KEY_ENABLE_CAMERA_TOOLS, settings.enableCameraTools)
+            .putBoolean(KEY_ENABLE_EMAIL_TOOL, settings.enableEmailTool)
+            .putString(KEY_IMAP_HOST, settings.imapHost)
+            .putInt(KEY_IMAP_PORT, settings.imapPort)
+            .putString(KEY_IMAP_EMAIL, settings.imapEmail)
+            .putString(KEY_IMAP_APP_PASSWORD, settings.imapAppPassword)
+            .putBoolean(KEY_ENABLE_SHELL_TOOL, settings.enableShellTool)
             .putBoolean(KEY_ENABLE_CUSTOM_TOOL_GROUPS, settings.enableCustomToolGroups)
             .putBoolean(KEY_ENABLE_CALL_ANNOUNCER, settings.enableCallAnnouncer)
             .putBoolean(KEY_SILENCE_RINGTONE_ON_CALL, settings.silenceRingtoneOnCallAnnounce)
@@ -187,6 +209,15 @@ class SettingsManager(context: Context) {
         private const val KEY_ENABLE_MEMORY_TOOLS = "enable_memory_tools"
         private const val KEY_ENABLE_AUTOMATION_TOOL = "enable_automation_tool"
         private const val KEY_ENABLE_CALLING_TOOLS = "enable_calling_tools"
+        private const val KEY_ENABLE_SMS_CALLLOG_TOOLS = "enable_sms_calllog_tools"
+        private const val KEY_ENABLE_LOCATION_WIFI_TOOLS = "enable_location_wifi_tools"
+        private const val KEY_ENABLE_CAMERA_TOOLS = "enable_camera_tools"
+        private const val KEY_ENABLE_EMAIL_TOOL = "enable_email_tool"
+        private const val KEY_IMAP_HOST = "imap_host"
+        private const val KEY_IMAP_PORT = "imap_port"
+        private const val KEY_IMAP_EMAIL = "imap_email"
+        private const val KEY_IMAP_APP_PASSWORD = "imap_app_password"
+        private const val KEY_ENABLE_SHELL_TOOL = "enable_shell_tool"
         private const val KEY_ENABLE_CUSTOM_TOOL_GROUPS = "enable_custom_tool_groups"
         private const val KEY_ENABLE_CALL_ANNOUNCER = "enable_call_announcer"
         private const val KEY_SILENCE_RINGTONE_ON_CALL = "silence_ringtone_on_call"

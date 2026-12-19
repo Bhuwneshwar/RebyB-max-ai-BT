@@ -7,6 +7,7 @@ import com.rebyb.vokey.ai.AndroidAIToolExecutor
 import java.lang.ref.WeakReference
 import com.rebyb.vokey.ai.ContactsHelper
 import com.rebyb.vokey.ai.MemoryManager
+import com.rebyb.vokey.ai.NotesAndTodoManager
 import com.rebyb.vokey.ai.ToolGroupManager
 import com.rebyb.vokey.audio.AudioManagerController
 import com.rebyb.vokey.audio.BluetoothAudioManager
@@ -34,6 +35,9 @@ class RebyBVokeyApp : Application() {
         private set
 
     lateinit var toolGroupManager: ToolGroupManager
+        private set
+
+    lateinit var notesAndTodoManager: NotesAndTodoManager
         private set
 
     lateinit var wakeWordModelManager: WakeWordModelManager
@@ -77,6 +81,7 @@ class RebyBVokeyApp : Application() {
         memoryManager = MemoryManager(this)
         contactsHelper = ContactsHelper(this)
         toolGroupManager = ToolGroupManager(this)
+        notesAndTodoManager = NotesAndTodoManager(this)
         wakeWordModelManager = WakeWordModelManager(this)
         audioManagerController = AudioManagerController(this)
         bluetoothAudioManager = BluetoothAudioManager(this)
@@ -92,7 +97,9 @@ class RebyBVokeyApp : Application() {
             memoryManager = memoryManager,
             bluetoothAudioManager = bluetoothAudioManager,
             contactsHelper = contactsHelper,
-            toolGroupManager = toolGroupManager
+            toolGroupManager = toolGroupManager,
+            notesAndTodoManager = notesAndTodoManager,
+            settingsProvider = { settingsManager.settings.value }
         )
     }
 }

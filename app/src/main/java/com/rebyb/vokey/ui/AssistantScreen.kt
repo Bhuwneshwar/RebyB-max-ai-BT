@@ -94,6 +94,8 @@ fun AssistantScreen(
     onOpenAppSettings: () -> Unit,
     onDismissError: () -> Unit,
     onClearHistory: () -> Unit,
+    onOpenNotesTodos: () -> Unit,
+    onOpenBuiltInTools: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val isActive = status != AssistantStatus.SLEEPING
@@ -111,17 +113,21 @@ fun AssistantScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "RebyB Vokey",
                     color = VokeyTextPrimary,
                     fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "Wake: \"${settings.wakeWord}\" • ${settings.conversationMode.label}",
                     color = VokeyTextSecondary,
-                    fontSize = 12.sp
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -162,6 +168,27 @@ fun AssistantScreen(
                 dotColor = if (aiStatus.isConfigured) VokeySuccess else VokeyWarning,
                 modifier = Modifier.weight(1f),
                 onClick = onOpenSettings
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Quick-access pills for Notes & Todos and Built-in Tools
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            StatusPill(
+                label = "Notes & Todos",
+                dotColor = VokeySecondary,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenNotesTodos
+            )
+            StatusPill(
+                label = "Built-in Tools",
+                dotColor = VokeyPrimary,
+                modifier = Modifier.weight(1f),
+                onClick = onOpenBuiltInTools
             )
         }
 

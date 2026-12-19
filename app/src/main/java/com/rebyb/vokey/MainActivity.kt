@@ -26,11 +26,17 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.rebyb.vokey.ai.AIClient
 import com.rebyb.vokey.ai.AIResult
+import com.rebyb.vokey.ai.CameraCaptureTools
+import com.rebyb.vokey.ai.EmailNotificationStore
+import com.rebyb.vokey.ai.EmailReaderExecutor
+import com.rebyb.vokey.ai.Phase2PhoneAndSystemTools
 import com.rebyb.vokey.audio.BondedBluetoothDevice
 import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.service.VoiceAssistantService
 import com.rebyb.vokey.service.VoiceServiceState
 import com.rebyb.vokey.ui.AssistantScreen
+import com.rebyb.vokey.ui.BuiltInToolsScreen
+import com.rebyb.vokey.ui.NotesTodosScreen
 import com.rebyb.vokey.ui.SettingsScreen
 import com.rebyb.vokey.ui.ToolGroupsScreen
 import com.rebyb.vokey.ui.theme.RebyBVokeyTheme
@@ -41,11 +47,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class AppDestination {
     ASSISTANT,
     SETTINGS,
-    TOOL_GROUPS
+    TOOL_GROUPS,
+    BUILTIN_TOOLS,
+    NOTES_TODOS
 }
 
 /**
@@ -66,6 +75,10 @@ class MainActivity : ComponentActivity() {
     private val hasCallScreeningRoleFlow = MutableStateFlow(false)
     private val hasCallControlPermissionsFlow = MutableStateFlow(false)
     private val hasOverlayPermissionFlow = MutableStateFlow(false)
+    private val hasLocationPermissionFlow = MutableStateFlow(false)
+    private val hasSmsCallLogPermissionsFlow = MutableStateFlow(false)
+    private val hasCameraPermissionFlow = MutableStateFlow(false)
+    private val hasNotificationAccessFlow = MutableStateFlow(false)
     private val bondedBluetoothDevicesFlow = MutableStateFlow<List<BondedBluetoothDevice>>(emptyList())
     private val serviceStateFlow = MutableStateFlow(VoiceServiceState())
 
@@ -105,6 +118,10 @@ class MainActivity : ComponentActivity() {
         hasCallScreeningRoleFlow.value = checkCallScreeningRole()
         hasCallControlPermissionsFlow.value = checkCallControlPermissions()
         hasOverlayPermissionFlow.value = Settings.canDrawOverlays(this)
+        hasLocationPermissionFlow.value = checkLocationPermissions()
+        hasSmsCallLogPermissionsFlow.value = checkSmsCallLogPermissions()
+        hasCameraPermissionFlow.value = CameraCaptureTools.hasCameraPermission(this)
+        hasNotificationAccessFlow.value = EmailNotificationStore.isNotificationAccessEnabled(this)
         bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
         aiClient = AIClient(
             memoryManager = app.memoryManager,
@@ -118,6 +135,8 @@ class MainActivity : ComponentActivity() {
                 val messages by app.conversationManager.messages.collectAsState()
                 val memories by app.memoryManager.memories.collectAsState()
                 val toolGroups by app.toolGroupManager.groups.collectAsState()
+                val notesList by app.notesAndTodoManager.notes.collectAsState()
+                val todosList by app.notesAndTodoManager.todos.collectAsState()
                 val wakeWordModelState by app.wakeWordModelManager.state.collectAsState()
                 val bluetoothStatus by app.bluetoothAudioManager.status.collectAsState()
                 val serviceState by serviceStateFlow.collectAsState()
@@ -128,12 +147,18 @@ class MainActivity : ComponentActivity() {
                 val hasCallScreeningRole by hasCallScreeningRoleFlow.collectAsState()
                 val hasCallControlPermissions by hasCallControlPermissionsFlow.collectAsState()
                 val hasOverlayPermission by hasOverlayPermissionFlow.collectAsState()
+                val hasLocationPermission by hasLocationPermissionFlow.collectAsState()
+                val hasSmsCallLogPermissions by hasSmsCallLogPermissionsFlow.collectAsState()
+                val hasCameraPermission by hasCameraPermissionFlow.collectAsState()
+                val hasNotificationAccess by hasNotificationAccessFlow.collectAsState()
                 val bondedBluetoothDevices by bondedBluetoothDevicesFlow.collectAsState()
 
                 var destination by remember { mutableStateOf(AppDestination.ASSISTANT) }
                 var askedOptionalPermissions by remember { mutableStateOf(false) }
                 var isTestingAi by remember { mutableStateOf(false) }
                 var aiTestResult by remember { mutableStateOf<String?>(null) }
+                var isTestingEmail by remember { mutableStateOf(false) }
+                var emailTestResult by remember { mutableStateOf<String?>(null) }
 
                 val aiStatus = remember(settings) {
                     app.settingsManager.getAiConnectionStatus(settings)
@@ -167,6 +192,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     hasCallingPermissionsFlow.value = checkCallingPermissions()
                     hasCallControlPermissionsFlow.value = checkCallControlPermissions()
+                    hasLocationPermissionFlow.value = checkLocationPermissions()
+                    hasSmsCallLogPermissionsFlow.value = checkSmsCallLogPermissions()
+                    hasCameraPermissionFlow.value = CameraCaptureTools.hasCameraPermission(this)
                 }
 
                 val callRoleLauncher = rememberLauncherForActivityResult(
@@ -191,9 +219,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                var previousBeforeOverlay by remember { mutableStateOf(AppDestination.ASSISTANT) }
                 BackHandler(enabled = destination != AppDestination.ASSISTANT) {
                     when (destination) {
                         AppDestination.TOOL_GROUPS -> destination = AppDestination.SETTINGS
+                        AppDestination.BUILTIN_TOOLS,
+                        AppDestination.NOTES_TODOS -> destination = previousBeforeOverlay
                         AppDestination.SETTINGS -> {
                             app.bluetoothAudioManager.refreshStatus()
                             destination = AppDestination.ASSISTANT
@@ -271,6 +302,14 @@ class MainActivity : ComponentActivity() {
                             onClearHistory = {
                                 app.conversationManager.clearHistory()
                             },
+                            onOpenNotesTodos = {
+                                previousBeforeOverlay = AppDestination.ASSISTANT
+                                destination = AppDestination.NOTES_TODOS
+                            },
+                            onOpenBuiltInTools = {
+                                previousBeforeOverlay = AppDestination.ASSISTANT
+                                destination = AppDestination.BUILTIN_TOOLS
+                            },
                             onOpenSettings = {
                                 boundService?.refreshTtsVoices()
                                 app.wakeWordModelManager.refreshState()
@@ -291,16 +330,32 @@ class MainActivity : ComponentActivity() {
                             hasCallScreeningRole = hasCallScreeningRole,
                             hasCallControlPermissions = hasCallControlPermissions,
                             hasOverlayPermission = hasOverlayPermission,
+                            hasLocationPermission = hasLocationPermission,
+                            hasSmsCallLogPermissions = hasSmsCallLogPermissions,
+                            hasCameraPermission = hasCameraPermission,
+                            hasNotificationAccess = hasNotificationAccess,
                             bondedBluetoothDevices = bondedBluetoothDevices,
                             toolGroupCount = toolGroups.size,
+                            builtInToolCount = app.aiToolExecutor.inspectBuiltInTools(settings).size,
+                            notesAndTodosCount = notesList.size + todosList.size,
                             wakeWordModelState = wakeWordModelState,
                             availableVoices = serviceState.availableVoices,
                             activeVoiceLabel = serviceState.activeVoiceLabel,
                             isTtsSpeaking = serviceState.isTtsSpeaking,
                             isTestingAi = isTestingAi,
                             aiTestResult = aiTestResult,
+                            isTestingEmail = isTestingEmail,
+                            emailTestResult = emailTestResult,
                             onUpdateSettings = app.settingsManager::updateSettings,
                             onSelectAiProvider = app.settingsManager::selectAiProvider,
+                            onOpenBuiltInTools = {
+                                previousBeforeOverlay = AppDestination.SETTINGS
+                                destination = AppDestination.BUILTIN_TOOLS
+                            },
+                            onOpenNotesTodos = {
+                                previousBeforeOverlay = AppDestination.SETTINGS
+                                destination = AppDestination.NOTES_TODOS
+                            },
                             onOpenToolGroups = {
                                 destination = AppDestination.TOOL_GROUPS
                             },
@@ -357,6 +412,48 @@ class MainActivity : ComponentActivity() {
                             onRequestOverlayPermission = {
                                 openOverlayPermissionSettings()
                             },
+                            onRequestLocationPermission = {
+                                callingPermissionsLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            },
+                            onRequestSmsCallLogPermissions = {
+                                callingPermissionsLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_SMS,
+                                        Manifest.permission.SEND_SMS,
+                                        Manifest.permission.READ_CALL_LOG
+                                    )
+                                )
+                            },
+                            onRequestCameraPermission = {
+                                callingPermissionsLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                            },
+                            onOpenNotificationAccessSettings = {
+                                runCatching {
+                                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                }.onFailure { openAppPermissionSettings() }
+                            },
+                            onTestLatestEmail = {
+                                if (!isTestingEmail) {
+                                    isTestingEmail = true
+                                    emailTestResult = null
+                                    uiScope.launch {
+                                        val resJson = withContext(Dispatchers.IO) {
+                                            EmailReaderExecutor.getLatestEmail(
+                                                context = this@MainActivity,
+                                                settings = app.settingsManager.settings.value,
+                                                sourceRaw = "auto"
+                                            )
+                                        }
+                                        emailTestResult = resJson
+                                        isTestingEmail = false
+                                    }
+                                }
+                            },
                             onRefreshBondedBluetoothDevices = {
                                 bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
                             },
@@ -408,6 +505,57 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     }
+
+                    AppDestination.BUILTIN_TOOLS -> {
+                        val toolsInventory = remember(
+                            settings,
+                            hasBtPermission,
+                            hasCallingPermissions,
+                            hasCallControlPermissions,
+                            hasLocationPermission,
+                            hasSmsCallLogPermissions,
+                            hasCameraPermission,
+                            hasNotificationAccess
+                        ) {
+                            app.aiToolExecutor.inspectBuiltInTools(settings)
+                        }
+                        BuiltInToolsScreen(
+                            tools = toolsInventory,
+                            onBack = { destination = previousBeforeOverlay }
+                        )
+                    }
+
+                    AppDestination.NOTES_TODOS -> {
+                        NotesTodosScreen(
+                            notes = notesList,
+                            todos = todosList,
+                            onCreateNote = { title, content ->
+                                app.notesAndTodoManager.createNote(title, content)
+                            },
+                            onUpdateNote = { id, title, content ->
+                                app.notesAndTodoManager.updateNote(id, title, content)
+                            },
+                            onDeleteNote = { id ->
+                                app.notesAndTodoManager.deleteNote(id)
+                            },
+                            onCreateTodo = { title, priority ->
+                                app.notesAndTodoManager.createTodo(title, priority)
+                            },
+                            onUpdateTodo = { id, title, priority ->
+                                app.notesAndTodoManager.updateTodo(id, newTitle = title, priority = priority)
+                            },
+                            onToggleTodo = { id ->
+                                app.notesAndTodoManager.toggleTodo(id)
+                            },
+                            onDeleteTodo = { id ->
+                                app.notesAndTodoManager.deleteTodo(id)
+                            },
+                            onClearCompletedTodos = {
+                                app.notesAndTodoManager.clearCompletedTodos()
+                            },
+                            onBack = { destination = previousBeforeOverlay }
+                        )
+                    }
                 }
             }
         }
@@ -429,6 +577,10 @@ class MainActivity : ComponentActivity() {
         hasCallScreeningRoleFlow.value = checkCallScreeningRole()
         hasCallControlPermissionsFlow.value = checkCallControlPermissions()
         hasOverlayPermissionFlow.value = Settings.canDrawOverlays(this)
+        hasLocationPermissionFlow.value = checkLocationPermissions()
+        hasSmsCallLogPermissionsFlow.value = checkSmsCallLogPermissions()
+        hasCameraPermissionFlow.value = CameraCaptureTools.hasCameraPermission(this)
+        hasNotificationAccessFlow.value = EmailNotificationStore.isNotificationAccessEnabled(this)
         bondedBluetoothDevicesFlow.value = app.bluetoothAudioManager.getBondedBluetoothDevices()
         app.bluetoothAudioManager.refreshStatus()
         if (granted) {
@@ -448,7 +600,7 @@ class MainActivity : ComponentActivity() {
             false
         ) == true
         if (!shouldStart) return
-        intent?.removeExtra(BluetoothAutoStartCoordinator.EXTRA_AUTO_START_LISTENING)
+        intent.removeExtra(BluetoothAutoStartCoordinator.EXTRA_AUTO_START_LISTENING)
         if (checkMicPermission()) {
             startVoiceForegroundService()
         }
@@ -518,6 +670,16 @@ class MainActivity : ComponentActivity() {
         return app.contactsHelper.hasReadContactsPermission() &&
             app.contactsHelper.hasAnswerPhoneCallsPermission() &&
             app.contactsHelper.hasReadPhoneStatePermission()
+    }
+
+    private fun checkLocationPermissions(): Boolean {
+        return Phase2PhoneAndSystemTools.hasFineLocationPermission(this)
+    }
+
+    private fun checkSmsCallLogPermissions(): Boolean {
+        return Phase2PhoneAndSystemTools.hasReadSmsPermission(this) &&
+            Phase2PhoneAndSystemTools.hasSendSmsPermission(this) &&
+            Phase2PhoneAndSystemTools.hasReadCallLogPermission(this)
     }
 
     private fun checkCallScreeningRole(): Boolean {

@@ -91,16 +91,26 @@ fun SettingsScreen(
     hasCallScreeningRole: Boolean,
     hasCallControlPermissions: Boolean,
     hasOverlayPermission: Boolean,
+    hasLocationPermission: Boolean,
+    hasSmsCallLogPermissions: Boolean,
+    hasCameraPermission: Boolean,
+    hasNotificationAccess: Boolean,
     bondedBluetoothDevices: List<BondedBluetoothDevice>,
     toolGroupCount: Int,
+    builtInToolCount: Int,
+    notesAndTodosCount: Int,
     wakeWordModelState: WakeWordModelState,
     availableVoices: List<TtsVoiceOption>,
     activeVoiceLabel: String,
     isTtsSpeaking: Boolean,
     isTestingAi: Boolean,
     aiTestResult: String?,
+    isTestingEmail: Boolean,
+    emailTestResult: String?,
     onUpdateSettings: ((AssistantSettings) -> AssistantSettings) -> Unit,
     onSelectAiProvider: (AiProviderType) -> Unit,
+    onOpenBuiltInTools: () -> Unit,
+    onOpenNotesTodos: () -> Unit,
     onOpenToolGroups: () -> Unit,
     onAddMemory: (String) -> Unit,
     onRemoveMemory: (String) -> Unit,
@@ -111,6 +121,11 @@ fun SettingsScreen(
     onRequestCallScreeningRole: () -> Unit,
     onRequestCallControlPermissions: () -> Unit,
     onRequestOverlayPermission: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onRequestSmsCallLogPermissions: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit,
+    onTestLatestEmail: () -> Unit,
     onRefreshBondedBluetoothDevices: () -> Unit,
     onDownloadWakeModel: () -> Unit,
     onImportWakeModelZip: () -> Unit,
@@ -121,6 +136,7 @@ fun SettingsScreen(
 ) {
     val context = LocalContext.current
     var showApiKey by remember { mutableStateOf(false) }
+    var showImapPass by remember { mutableStateOf(false) }
     var newMemoryInput by remember { mutableStateOf("") }
     var showBluetoothDevicePicker by remember { mutableStateOf(false) }
 
@@ -633,7 +649,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     SettingsToggleRow(
                         title = "Device & App Tools",
-                        subtitle = "Time/Date, Battery & Bluetooth status, Bluetooth ON/OFF, aur installed apps open karna.",
+                        subtitle = "Time/Date, Battery & Bluetooth status, Bluetooth ON/OFF, Flashlight ON/OFF, Wait timer, aur apps open karna.",
                         checked = settings.enableDeviceTools,
                         onCheckedChange = { checked ->
                             onUpdateSettings { it.copy(enableDeviceTools = checked) }
@@ -693,6 +709,96 @@ fun SettingsScreen(
                             Text("Grant Contacts & Phone Permissions")
                         }
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Location & Wi-Fi Tools",
+                        subtitle = "GPS/Network location (get_location) aur Wi-Fi SSID/IP info (get_wifi_info).",
+                        checked = settings.enableLocationAndWifiTools,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableLocationAndWifiTools = checked) }
+                            if (checked && !hasLocationPermission) {
+                                onRequestLocationPermission()
+                            }
+                        }
+                    )
+                    if (settings.enableLocationAndWifiTools && !hasLocationPermission) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onRequestLocationPermission,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Grant Location & Wi-Fi SSID Permission", fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "SMS & Call Log Tools",
+                        subtitle = "read_sms, send_sms, aur recent get_call_log (Android 13-15 par App Info -> Allow restricted settings zaroori ho sakta hai).",
+                        checked = settings.enableSmsAndCallLogTools,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableSmsAndCallLogTools = checked) }
+                            if (checked && !hasSmsCallLogPermissions) {
+                                onRequestSmsCallLogPermissions()
+                            }
+                        }
+                    )
+                    if (settings.enableSmsAndCallLogTools && !hasSmsCallLogPermissions) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onRequestSmsCallLogPermissions,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Grant SMS & Call Log Permissions", fontSize = 12.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Enable Shell Command Tool (run_shell)",
+                        subtitle = "Sandbox mein local sh -c commands chalane ki permission (advanced/safety guarded).",
+                        checked = settings.enableShellTool,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableShellTool = checked) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Email Reader Tool (get_latest_email)",
+                        subtitle = "Latest 1 email read karta hai (IMAP + Notification Listener dono).",
+                        checked = settings.enableEmailTool,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableEmailTool = checked) }
+                        }
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    SettingsToggleRow(
+                        title = "Camera Tools (take_photo, take_selfie)",
+                        subtitle = "Rear photo aur front selfie capture karta hai (Android 15 screen-lock par camera block ho sakta hai).",
+                        checked = settings.enableCameraTools,
+                        onCheckedChange = { checked ->
+                            onUpdateSettings { it.copy(enableCameraTools = checked) }
+                            if (checked && !hasCameraPermission) {
+                                onRequestCameraPermission()
+                            }
+                        }
+                    )
+                    if (settings.enableCameraTools && !hasCameraPermission) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = onRequestCameraPermission,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Grant Camera Permission", fontSize = 12.sp)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     SettingsToggleRow(
                         title = "Intent Tool Groups (Macro MCP)",
@@ -712,6 +818,128 @@ fun SettingsScreen(
                     ) {
                         Text("Manage Intent Tool Groups ($toolGroupCount)")
                     }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onOpenBuiltInTools,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VokeyPrimary.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeyPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("View Built-in Tools ($builtInToolCount)")
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onOpenNotesTodos,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Open Notes & Todos ($notesAndTodosCount)")
+                }
+            }
+
+            // 2E. Email Reader (IMAP + Notification Listener)
+            SettingsCard(title = "Email Reader (IMAP + Notification)") {
+                Text(
+                    text = if (hasNotificationAccess) {
+                        "Notification Access: Enabled ✓ (Gmail/Outlook notifications capture honge)"
+                    } else {
+                        "Notification Access: Not Enabled (optional, password ke bina latest email notification ke liye)"
+                    },
+                    color = if (hasNotificationAccess) Color(0xFF34D399) else VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onOpenNotificationAccessSettings,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, VokeySecondary.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = VokeySecondary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (hasNotificationAccess) "Notification Access Settings" else "Enable Email Notification Access",
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = VokeyBorder)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "IMAP Setup (Gmail ke liye Google App Password use karein — locally stored):",
+                    color = VokeyTextSecondary,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = settings.imapHost,
+                        onValueChange = { v -> onUpdateSettings { it.copy(imapHost = v) } },
+                        label = { Text("IMAP Host") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.weight(2f)
+                    )
+                    OutlinedTextField(
+                        value = settings.imapPort.toString(),
+                        onValueChange = { v ->
+                            val parsed = v.filter { it.isDigit() }.toIntOrNull() ?: 993
+                            onUpdateSettings { it.copy(imapPort = parsed) }
+                        },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = settings.imapEmail,
+                    onValueChange = { v -> onUpdateSettings { it.copy(imapEmail = v) } },
+                    label = { Text("Email Address (e.g. you@gmail.com)") },
+                    singleLine = true,
+                    colors = vokeyTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = settings.imapAppPassword,
+                    onValueChange = { v -> onUpdateSettings { it.copy(imapAppPassword = v) } },
+                    label = { Text("IMAP / Gmail App Password") },
+                    singleLine = true,
+                    visualTransformation = if (showImapPass) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        TextButton(onClick = { showImapPass = !showImapPass }) {
+                            Text(if (showImapPass) "Hide" else "Show", color = VokeySecondary, fontSize = 12.sp)
+                        }
+                    },
+                    colors = vokeyTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(
+                    onClick = onTestLatestEmail,
+                    enabled = !isTestingEmail,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = VokeyPrimary,
+                        contentColor = Color(0xFF04131D)
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isTestingEmail) "Checking Email..." else "Test Latest Email")
+                }
+                if (!emailTestResult.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = emailTestResult,
+                        color = if (emailTestResult.contains("\"ok\":true")) Color(0xFF34D399) else Color(0xFFF87171),
+                        fontSize = 11.sp
+                    )
                 }
             }
 

@@ -122,7 +122,7 @@ class TextToSpeechManager(
         queueMode: Int = TextToSpeech.QUEUE_FLUSH,
         onDone: (() -> Unit)? = null
     ) {
-        val cleanText = text.trim()
+        val cleanText = MarkdownSpeechFormatter.toPlainSpeechText(text)
         if (cleanText.isEmpty()) {
             onDone?.invoke()
             return
