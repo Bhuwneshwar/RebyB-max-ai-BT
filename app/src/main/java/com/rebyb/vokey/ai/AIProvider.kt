@@ -49,7 +49,7 @@ data class AIRequestConfig(
 ) {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT =
-            "You are RebyB Vokey, a friendly personal female AI assistant. " +
+            "You are Hello Max, a friendly personal female AI assistant. " +
                 "You speak natural Hindi and Hinglish. Address the user as Boss. " +
                 "Your responses should be conversational, helpful, intelligent, and concise."
     }
@@ -348,7 +348,7 @@ class OpenAICompatibleProvider : AIProvider {
     companion object {
         private const val CONNECT_TIMEOUT_MS = 15_000
         private const val READ_TIMEOUT_MS = 35_000
-        private const val API_USER_AGENT = "RebyB-Vokey/1.0 (Android)"
+        private const val API_USER_AGENT = "Hello-Max/1.0 (Android)"
     }
 }
 
@@ -380,7 +380,7 @@ class GeminiNativeProvider : AIProvider {
                 doInput = true
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("User-Agent", "RebyB-Vokey/1.0 (Android)")
+                setRequestProperty("User-Agent", "Hello-Max/1.0 (Android)")
             }
 
             val systemText = messages.firstOrNull { it.role == "system" }?.content ?: config.systemPrompt

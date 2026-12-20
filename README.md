@@ -1,6 +1,6 @@
-# RebyB Vokey — Personal Android AI Voice Assistant
+# Hello Max — Personal Android AI Voice Assistant
 
-RebyB Vokey is a native Kotlin + Jetpack Compose Android AI voice assistant built directly on-device in Termux (`proot-distro` Ubuntu + Android SDK).
+Hello Max is a native Kotlin + Jetpack Compose Android AI voice assistant built directly on-device in Termux (`proot-distro` Ubuntu + Android SDK).
 
 > For full architecture, module inventory, threading/lifecycle notes, and platform constraints, see [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
 
@@ -11,7 +11,7 @@ RebyB Vokey is a native Kotlin + Jetpack Compose Android AI voice assistant buil
 - **Hindi / Hinglish Speech Recognition & TTS**: Supports Hindi, English, and Hinglish via `SpeechRecognizer` (with Android 12+ on-device option) and female Hindi `TextToSpeech` voice selection with speed/pitch tuning and speech interruption.
 - **Modular AI Conversation Engine**: Configurable OpenAI-compatible (OpenAI, Gemini, Groq, OpenRouter, custom servers) and native Gemini REST providers with SSE streaming, sentence-buffered TTS, history context, timeouts, and retries. API keys are entered in Settings and stored only in private `SharedPreferences`.
 - **Conversation Modes**:
-  - **Continuous Mode**: Keeps conversing after wake-word activation until `"Vokey sleep"`, `"Stop listening"`, or `"Goodbye"`.
+  - **Continuous Mode**: Keeps conversing after wake-word activation until `"Max sleep"`, `"Stop listening"`, or `"Goodbye"`.
   - **Single Command Mode**: Handles one command and returns to wake-word standby.
 
 ## Project Structure
@@ -41,10 +41,10 @@ cd ~/.gemini/antigravity-cli/scratch/rebyb-vokey
 # 1. Run JVM unit tests
 bash ./build.sh test --offline
 
-# 2. Build debug APK (outputs app/build/outputs/apk/debug/app-debug.apk and RebyB-Vokey.apk)
+# 2. Build debug APK (outputs app/build/outputs/apk/debug/app-debug.apk and Hello-Max.apk)
 bash ./build.sh --offline
 
-# 3. Install via Android installer (or adb install -r RebyB-Vokey.apk)
+# 3. Install via Android installer (or adb install -r Hello-Max.apk)
 termux-open app/build/outputs/apk/debug/app-debug.apk
 ```
 

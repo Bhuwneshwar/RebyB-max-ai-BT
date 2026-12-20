@@ -196,7 +196,7 @@ object RemoteModelCatalogClient {
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 setRequestProperty("Accept", "application/json")
-                setRequestProperty("User-Agent", "RebyB-Vokey/1.0 (Android)")
+                setRequestProperty("User-Agent", "Hello-Max/1.0 (Android)")
                 if (apiKey.isNotBlank()) {
                     setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
                 }

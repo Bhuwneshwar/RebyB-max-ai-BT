@@ -230,7 +230,7 @@ class SherpaWakeModelManager(context: Context) {
                     instanceFollowRedirects = false
                     connectTimeout = 15_000
                     readTimeout = 45_000
-                    setRequestProperty("User-Agent", "RebyB-Vokey/1.0 (Android)")
+                    setRequestProperty("User-Agent", "Hello-Max/1.0 (Android)")
                 }
                 val code = conn.responseCode
                 if (code in 300..399 && redirects < 6) {

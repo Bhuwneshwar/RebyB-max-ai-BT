@@ -141,7 +141,7 @@ class AndroidAIToolExecutor(
                 add(
                     AIToolSchema(
                         name = TOOL_RECORD_AUDIO,
-                        description = "Record an audio voice clip from the microphone for a specified duration (1..60 seconds) and save it to Music/RebyB-Vokey (works screen OFF).",
+                        description = "Record an audio voice clip from the microphone for a specified duration (1..60 seconds) and save it to Music/Hello-Max (works screen OFF).",
                         parametersJsonString = """{"type":"object","properties":{"duration_seconds":{"type":"integer","description":"Recording duration in seconds (1..60, default 10)"},"label":{"type":"string","description":"Optional short filename label, e.g. meeting_note"}},"required":["duration_seconds"]}"""
                     )
                 )
@@ -212,14 +212,14 @@ class AndroidAIToolExecutor(
                 add(
                     AIToolSchema(
                         name = TOOL_TAKE_PHOTO,
-                        description = "Capture a rear-camera photo and save it to Pictures/RebyB-Vokey (subject to Android 15 screen-lock camera policies).",
+                        description = "Capture a rear-camera photo and save it to Pictures/Hello-Max (subject to Android 15 screen-lock camera policies).",
                         parametersJsonString = EMPTY_OBJECT_SCHEMA
                     )
                 )
                 add(
                     AIToolSchema(
                         name = TOOL_TAKE_SELFIE,
-                        description = "Capture a front-camera selfie photo and save it to Pictures/RebyB-Vokey (subject to Android 15 screen-lock camera policies).",
+                        description = "Capture a front-camera selfie photo and save it to Pictures/Hello-Max (subject to Android 15 screen-lock camera policies).",
                         parametersJsonString = EMPTY_OBJECT_SCHEMA
                     )
                 )
@@ -266,14 +266,14 @@ class AndroidAIToolExecutor(
             add(
                 AIToolSchema(
                     name = TOOL_NOTES_CREATE,
-                    description = "Create and save a new note in RebyB Vokey's local Notes store.",
+                    description = "Create and save a new note in Hello Max's local Notes store.",
                     parametersJsonString = """{"type":"object","properties":{"title":{"type":"string","description":"Short title of the note"},"content":{"type":"string","description":"Note body text"}},"required":["content"]}"""
                 )
             )
             add(
                 AIToolSchema(
                     name = TOOL_NOTES_READ,
-                    description = "Read or search saved notes from RebyB Vokey's local Notes store.",
+                    description = "Read or search saved notes from Hello Max's local Notes store.",
                     parametersJsonString = """{"type":"object","properties":{"query":{"type":"string","description":"Optional search text to filter notes by title or content"}}}"""
                 )
             )
@@ -296,7 +296,7 @@ class AndroidAIToolExecutor(
             add(
                 AIToolSchema(
                     name = TOOL_TODO_CREATE,
-                    description = "Create a new Todo task in RebyB Vokey's Todo list.",
+                    description = "Create a new Todo task in Hello Max's Todo list.",
                     parametersJsonString = """{"type":"object","properties":{"title":{"type":"string","description":"Task description"},"priority":{"type":"string","description":"Optional priority: low, normal, or high"}},"required":["title"]}"""
                 )
             )
@@ -326,7 +326,7 @@ class AndroidAIToolExecutor(
                 add(
                     AIToolSchema(
                         name = TOOL_REMEMBER_FACT,
-                        description = "Save an important long-term fact or user preference so RebyB Vokey remembers it in future conversations.",
+                        description = "Save an important long-term fact or user preference so Hello Max remembers it in future conversations.",
                         parametersJsonString = """{"type":"object","properties":{"fact":{"type":"string","description":"Short concise fact about Boss to remember"}},"required":["fact"]}"""
                     )
                 )
@@ -769,7 +769,7 @@ class AndroidAIToolExecutor(
         val nm = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
         val channel = NotificationChannel(
             BT_PROMPT_CHANNEL_ID,
-            "RebyB Vokey Action Prompts",
+            "Hello Max Action Prompts",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
             description = "Quick tap prompt when Android blocks background Bluetooth popups."
@@ -1398,7 +1398,7 @@ class AndroidAIToolExecutor(
             BuiltInToolInfo(
                 name = TOOL_RECORD_AUDIO,
                 category = "Device & Utility",
-                description = "Mic se 1..60s audio clip record karke Music/RebyB-Vokey mein save karta hai.",
+                description = "Mic se 1..60s audio clip record karke Music/Hello-Max mein save karta hai.",
                 paramsSummary = "duration_seconds (required), label",
                 worksScreenOff = true,
                 screenOffNote = "100% Screen-OFF",
@@ -1486,7 +1486,7 @@ class AndroidAIToolExecutor(
             BuiltInToolInfo(
                 name = TOOL_TAKE_PHOTO,
                 category = "Email & Camera",
-                description = "Rear camera se photo capture karke Pictures/RebyB-Vokey mein save karta hai.",
+                description = "Rear camera se photo capture karke Pictures/Hello-Max mein save karta hai.",
                 paramsSummary = "no params",
                 worksScreenOff = false,
                 screenOffNote = "Unlocked / Active FGS (Android 15 screen-lock par camera block ho sakta hai)",
@@ -1497,7 +1497,7 @@ class AndroidAIToolExecutor(
             BuiltInToolInfo(
                 name = TOOL_TAKE_SELFIE,
                 category = "Email & Camera",
-                description = "Front camera se selfie capture karke Pictures/RebyB-Vokey mein save karta hai.",
+                description = "Front camera se selfie capture karke Pictures/Hello-Max mein save karta hai.",
                 paramsSummary = "no params",
                 worksScreenOff = false,
                 screenOffNote = "Unlocked / Active FGS (Android 15 screen-lock par camera block ho sakta hai)",

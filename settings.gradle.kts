@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "RebyBVokey"
+rootProject.name = "HelloMax"
 include(":app")

@@ -28,6 +28,14 @@ class VoiceCommandClassifierTest {
     fun sleepAndGoodbyePhrasesReturnSleepToStandby() {
         assertEquals(
             VoiceControlAction.SLEEP_TO_STANDBY,
+            VoiceCommandClassifier.classifyControlAction("Max sleep")
+        )
+        assertEquals(
+            VoiceControlAction.SLEEP_TO_STANDBY,
+            VoiceCommandClassifier.classifyControlAction("Hello Max sleep")
+        )
+        assertEquals(
+            VoiceControlAction.SLEEP_TO_STANDBY,
             VoiceCommandClassifier.classifyControlAction("Vokey sleep")
         )
         assertEquals(

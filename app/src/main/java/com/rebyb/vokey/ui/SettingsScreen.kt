@@ -794,7 +794,7 @@ fun SettingsScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "RebyB Vokey Configuration",
+                    text = "Hello Max Configuration",
                     color = VokeyTextSecondary,
                     fontSize = 12.sp
                 )
@@ -817,7 +817,7 @@ fun SettingsScreen(
                     onValueChange = { value ->
                         onUpdateSettings { it.copy(wakeWord = value) }
                     },
-                    label = { Text("Wake word (recommended: Hey Vokey / Hey Max)") },
+                    label = { Text("Wake word (recommended: Hello Max / Hey Max)") },
                     singleLine = true,
                     colors = vokeyTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
@@ -827,7 +827,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf("Hey Vokey", "Hey Max", "OK Max", "Max").forEach { preset ->
+                    listOf("Hello Max", "Hey Max", "OK Max", "Max").forEach { preset ->
                         FilterChip(
                             selected = settings.wakeWord.equals(preset, ignoreCase = true),
                             onClick = { onUpdateSettings { it.copy(wakeWord = preset) } },
@@ -844,7 +844,7 @@ fun SettingsScreen(
                 if (!settings.wakeWord.trim().contains(' ')) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Tip: 2-word wake phrase (jaise \"Hey Vokey\" ya \"Hey Max\") use karne se random baaton par false start 5x kam hota hai.",
+                        text = "Tip: 2-word wake phrase (jaise \"Hello Max\" ya \"Hey Max\") use karne se random baaton par false start 5x kam hota hai.",
                         color = VokeySecondary,
                         fontSize = 11.sp
                     )
@@ -1438,7 +1438,7 @@ fun SettingsScreen(
                     onValueChange = { value ->
                         onUpdateSettings { it.copy(customSystemPrompt = value) }
                     },
-                    label = { Text("System Prompt (RebyB Vokey Personality)") },
+                    label = { Text("System Prompt (Hello Max Personality)") },
                     minLines = 3,
                     maxLines = 6,
                     colors = vokeyTextFieldColors(),
@@ -2452,7 +2452,7 @@ fun SettingsScreen(
                 Text(
                     text = "Screen OFF hone par microphone foreground service ko stable rakhne ke liye Android Battery Optimization ko \"Unrestricted\" par set karein:\n" +
                         "1. Niche button tap karke Battery settings kholein.\n" +
-                        "2. RebyB Vokey select karein.\n" +
+                        "2. Hello Max select karein.\n" +
                         "3. \"Unrestricted\" / \"Don't optimize\" choose karein.",
                     color = VokeyTextSecondary,
                     fontSize = 12.sp

@@ -7,7 +7,7 @@ enum class AssistantStatus(val label: String, val hint: String) {
     SLEEPING("Sleeping", "Tap Start Listening or say the wake word once active"),
     LISTENING("Listening", "Sun rahi hoon, boliye Boss..."),
     THINKING("Thinking", "Aapka sawaal samajh rahi hoon..."),
-    SPEAKING("Speaking", "RebyB Vokey bol rahi hai...")
+    SPEAKING("Speaking", "Hello Max bol rahi hai...")
 }
 
 /**
@@ -16,7 +16,7 @@ enum class AssistantStatus(val label: String, val hint: String) {
 enum class ConversationMode(val label: String, val description: String) {
     CONTINUOUS(
         label = "Continuous Mode",
-        description = "Wake word ke baad lagatar baat karein jab tak aap \"Vokey sleep\", \"Stop listening\", ya \"Goodbye\" na kahein."
+        description = "Wake word ke baad lagatar baat karein jab tak aap \"Max sleep\", \"Stop listening\", ya \"Goodbye\" na kahein."
     ),
     SINGLE_COMMAND(
         label = "Single Command Mode",

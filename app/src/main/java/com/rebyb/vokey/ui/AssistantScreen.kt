@@ -2,6 +2,7 @@ package com.rebyb.vokey.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,11 +52,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.rebyb.vokey.R
 import com.rebyb.vokey.ai.PersonaProfile
 import com.rebyb.vokey.ui.components.MicOrbAnimation
 import com.rebyb.vokey.wakeword.WakeWordModelState
@@ -198,22 +202,36 @@ fun AssistantScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "RebyB Vokey",
-                    color = VokeyTextPrimary,
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.hello_max_logo),
+                    contentDescription = "Hello Max Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(11.dp))
                 )
-                Text(
-                    text = "Wake: \"${settings.wakeWord}\" • ${settings.conversationMode.label}",
-                    color = VokeyTextSecondary,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Hello Max",
+                        color = VokeyTextPrimary,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Wake: \"${settings.wakeWord}\" • ${settings.conversationMode.label}",
+                        color = VokeyTextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(
@@ -343,7 +361,7 @@ fun AssistantScreen(
                     isWakeWordStandby -> "Wake-word standby: \"${settings.wakeWord}\" bolein (ya orb tap karein)"
                     status == AssistantStatus.SPEAKING -> "Bol rahi hoon... interrupt karne ke liye orb tap karein"
                     status == AssistantStatus.LISTENING && isInActiveConversation ->
-                        "Continuous chat active • Boliye Boss (\"Vokey sleep\" to end)"
+                        "Continuous chat active • Boliye Boss (\"Max sleep\" to end)"
                     else -> status.hint
                 }
                 Text(
@@ -861,7 +879,7 @@ private fun ConversationBubble(message: ConversationMessage) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isUser) "Boss" else "RebyB Vokey",
+                        text = if (isUser) "Boss" else "Hello Max",
                         color = if (isUser) VokeyPrimary else VokeySecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold

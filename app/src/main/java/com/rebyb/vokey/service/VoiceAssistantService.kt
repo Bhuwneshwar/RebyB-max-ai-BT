@@ -105,7 +105,7 @@ class VoiceAssistantService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var aiJob: Job? = null
     private var consecutiveSilenceTurns = 0
-    private var lastNotificationTitle = "RebyB Vokey Active"
+    private var lastNotificationTitle = "Hello Max Active"
     private var lastNotificationContent = "Voice assistant active"
     @Volatile
     private var releaseMicAfterCurrentSpeech = false
@@ -501,7 +501,7 @@ class VoiceAssistantService : Service() {
 
         return try {
             val notification = buildNotification(
-                title = "RebyB Vokey Active",
+                title = "Hello Max Active",
                 content = "Listening for \"${app.settingsManager.settings.value.wakeWord}\"..."
             )
             postForegroundNotification(notification)
@@ -1061,13 +1061,13 @@ class VoiceAssistantService : Service() {
     ) {
         val wakeWord = app.settingsManager.settings.value.wakeWord
         val (title, content) = when {
-            standby -> "RebyB Vokey • Standby" to "Screen OFF ready: say \"$wakeWord\""
+            standby -> "Hello Max • Standby" to "Screen OFF ready: say \"$wakeWord\""
             status == AssistantStatus.LISTENING && inConversation ->
-                "RebyB Vokey • Continuous Chat" to "Boliye Boss (say \"Vokey sleep\" to end)"
-            status == AssistantStatus.LISTENING -> "RebyB Vokey • Listening" to "Sun rahi hoon, boliye Boss..."
-            status == AssistantStatus.SPEAKING -> "RebyB Vokey • Speaking" to "Jawaab bol rahi hoon..."
-            status == AssistantStatus.THINKING -> "RebyB Vokey • Thinking" to "Soch rahi hoon..."
-            else -> "RebyB Vokey Active" to "Voice assistant active"
+                "Hello Max • Continuous Chat" to "Boliye Boss (say \"Max sleep\" to end)"
+            status == AssistantStatus.LISTENING -> "Hello Max • Listening" to "Sun rahi hoon, boliye Boss..."
+            status == AssistantStatus.SPEAKING -> "Hello Max • Speaking" to "Jawaab bol rahi hoon..."
+            status == AssistantStatus.THINKING -> "Hello Max • Thinking" to "Soch rahi hoon..."
+            else -> "Hello Max Active" to "Voice assistant active"
         }
         val notification = buildNotification(title, content)
         val isCurrentlyPosted = runCatching {
@@ -1135,10 +1135,10 @@ class VoiceAssistantService : Service() {
     private fun ensureNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "RebyB Vokey Active Listening",
+            "Hello Max Active Listening",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Keeps RebyB Vokey running in the background while listening."
+            description = "Keeps Hello Max running in the background while listening."
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)
@@ -1188,7 +1188,7 @@ class VoiceAssistantService : Service() {
     companion object {
         private const val CHANNEL_ID = "rebyb_vokey_mic_channel_v2"
         private const val NOTIFICATION_ID = 1001
-        private const val WAKE_LOCK_TAG = "RebyBVokey:MicWakeLock"
+        private const val WAKE_LOCK_TAG = "HelloMax:MicWakeLock"
         private const val MAX_SILENCE_RETRIES = 2
 
         @Volatile

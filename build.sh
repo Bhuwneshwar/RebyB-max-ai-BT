@@ -3,10 +3,10 @@ set -euo pipefail
 
 # Build & test helper for Termux + Ubuntu proot-distro.
 # Usage:
-#   ./build.sh              # Build debug APK and export RebyB-Vokey.apk
+#   ./build.sh              # Build debug APK and export Hello-Max.apk
 #   ./build.sh --offline    # Build debug APK offline
 #   ./build.sh test         # Run JVM unit tests (testDebugUnitTest)
-#   ./build.sh release      # Build release APK and export RebyB-Vokey.apk
+#   ./build.sh release      # Build release APK and export Hello-Max.apk
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
@@ -72,16 +72,16 @@ if [ "$TASK" = "assembleDebug" ]; then
   APK_PATH="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
   if [ -f "$APK_PATH" ]; then
     "$APKSIGNER_BIN" verify "$APK_PATH"
-    cp "$APK_PATH" "$PROJECT_DIR/RebyB-Vokey.apk"
+    cp "$APK_PATH" "$PROJECT_DIR/Hello-Max.apk"
     echo "APK ready & verified: $APK_PATH"
-    echo "Copy exported: $PROJECT_DIR/RebyB-Vokey.apk"
+    echo "Copy exported: $PROJECT_DIR/Hello-Max.apk"
   fi
 elif [ "$TASK" = "assembleRelease" ]; then
   APK_PATH="$PROJECT_DIR/app/build/outputs/apk/release/app-release.apk"
   if [ -f "$APK_PATH" ]; then
     "$APKSIGNER_BIN" verify "$APK_PATH"
-    cp "$APK_PATH" "$PROJECT_DIR/RebyB-Vokey.apk"
+    cp "$APK_PATH" "$PROJECT_DIR/Hello-Max.apk"
     echo "Release APK ready & verified: $APK_PATH"
-    echo "Copy exported: $PROJECT_DIR/RebyB-Vokey.apk"
+    echo "Copy exported: $PROJECT_DIR/Hello-Max.apk"
   fi
 fi

@@ -1,17 +1,17 @@
-# RebyB Vokey — Project & App Context Summary
+# Hello Max (`HelloMax`) — Project & App Context Summary
 
 > **Quick Reference for Developers & AI Agents**
-> This document captures the complete architecture, runtime lifecycle, modules, dependencies, Termux build pipeline, and verified state of **RebyB Vokey** (`com.rebyb.vokey`).
+> This document captures the complete architecture, runtime lifecycle, modules, dependencies, Termux build pipeline, and verified state of **Hello Max** (package ID `com.rebyb.vokey` preserved for seamless in-place upgrades).
 
 ---
 
 ## 1. Project Identity & Repository
-- **App Name**: `RebyB Vokey`
+- **App Name**: `Hello Max` (Gradle `rootProject.name = "HelloMax"`)
 - **Package / Application ID**: `com.rebyb.vokey`
 - **Version**: `1.0.0` (`versionCode = 1`)
 - **SDK Targets**: `minSdk = 26` (Android 8.0), `compileSdk = 36`, `targetSdk = 36`
 - **GitHub Repository**: `https://github.com/Bhuwneshwar/RebyB-max-ai-BT` (branch `main`, public)
-- **Deliverable APK**: `RebyB-Vokey.apk` (root copy of verified `app/build/outputs/apk/debug/app-debug.apk`, `21 MB`, `arm64-v8a`)
+- **Deliverable APK**: `Hello-Max.apk` (root copy of verified `app/build/outputs/apk/debug/app-debug.apk`, `arm64-v8a`)
 
 ---
 
@@ -138,10 +138,10 @@ Declared in `app/src/main/AndroidManifest.xml`:
 - **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
 - **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
 - **Commands**:
-  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `OpenCodeCatalogTest` 2 + `PersonasAndVoiceTest` 7 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 + `WakeWordCombinedTest` 5 = 43/43 passing)
-  - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`44/44 passing`)
+  - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `Hello-Max.apk`
   - `bash ./build.sh release --offline` → builds & verifies release APK
-- **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `app/libs/*.aar` (`build.sh` auto-fetches `sherpa-onnx-2.0.4.aar`), `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
+- **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `app/libs/*.aar` (`build.sh` auto-fetches `sherpa-onnx-2.0.4.aar`), `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!Hello-Max.apk`.
 
 ---
 

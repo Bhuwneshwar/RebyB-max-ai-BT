@@ -43,6 +43,9 @@ object VoiceCommandClassifier {
         }
 
         val standbyPhrases = listOf(
+            "max sleep",
+            "hello max sleep",
+            "bye max",
             "vokey sleep",
             "bokey sleep",
             "ok sleep",

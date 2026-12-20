@@ -231,7 +231,7 @@ object BluetoothAutoStartCoordinator {
         val notif = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle("$deviceLabel connected")
-            .setContentText("Tap to start RebyB Vokey listening.")
+            .setContentText("Tap to start Hello Max listening.")
             .setContentIntent(pending)
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

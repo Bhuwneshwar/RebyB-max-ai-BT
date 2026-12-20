@@ -15,4 +15,4 @@ local.properties
 *.keystore
 
 # Keep the exported deliverable APK tracked in repository root
-!RebyB-Vokey.apk
+!Hello-Max.apk
