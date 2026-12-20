@@ -7,6 +7,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
+import com.rebyb.vokey.ai.SimpleJsonReader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,17 +21,150 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONArray
-import org.json.JSONObject
 import org.vosk.Model
 import org.vosk.Recognizer
 import java.io.File
 import java.util.Locale
-import kotlin.math.sqrt
+
+data class VoskDetectionEvaluation(
+    val matched: Boolean,
+    val transcript: String,
+    val minTokenConfidence: Float,
+    val rejectionReason: String? = null
+)
 
 /**
- * Local offline wake-word detector using AudioRecord + Vosk grammar spotting.
- * Runs completely on-device without streaming microphone audio to any server.
+ * Pure-Kotlin wake-phrase matcher, decoy grammar builder, and Vosk confidence gate
+ * (JVM unit-testable without org.json or native Vosk libs).
+ */
+object WakePhraseMatcher {
+
+    val NEGATIVE_DECOY_WORDS = listOf(
+        "thanks", "thank", "next", "back", "backs", "asks", "ask", "tax",
+        "box", "six", "fix", "mix", "makes", "takes", "fact", "facts", "relax",
+        "yes", "no", "yeah", "nope", "okay", "ok", "hello", "hey", "hi",
+        "haan", "nahi", "kya", "theek", "accha", "bolo", "suno", "sun",
+        "start", "stop", "wait", "time", "check", "call", "please", "sorry"
+    )
+
+    fun buildWakePhrases(rawWakeWord: String): List<String> {
+        val cleaned = rawWakeWord
+            .lowercase(Locale.ROOT)
+            .replace(Regex("[^a-z0-9 ]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifEmpty { "max" }
+
+        val words = cleaned.split(' ').filter { it.isNotBlank() }
+        return if (words.size == 1) {
+            listOf(
+                cleaned,
+                "hey $cleaned",
+                "ok $cleaned",
+                "hello $cleaned"
+            ).distinct()
+        } else {
+            // Keep multi-word wake phrases strict so a stray single word does not misfire
+            listOf(cleaned)
+        }
+    }
+
+    fun buildGrammarJson(phrases: List<String>): String {
+        val wakeTokens = phrases.flatMap { it.split(' ') }.map { it.trim() }.toSet()
+        val decoys = NEGATIVE_DECOY_WORDS.filter { decoy ->
+            decoy !in phrases && decoy !in wakeTokens
+        }
+        val allItems = phrases + decoys + "[unk]"
+        val sb = StringBuilder()
+        sb.append('[')
+        allItems.forEachIndexed { idx, item ->
+            if (idx > 0) sb.append(',')
+            sb.append('"').append(item.replace("\"", "\\\"")).append('"')
+        }
+        sb.append(']')
+        return sb.toString()
+    }
+
+    fun requiredConfidence(sensitivity: Float, singleWordWake: Boolean): Float {
+        val clamped = sensitivity.coerceIn(0.2f, 1.0f)
+        // Higher sensitivity lowers confidence bar gently; single-word triggers require extra certainty
+        val base = 0.85f - ((clamped - 0.2f) * 0.24f)
+        val adjusted = if (singleWordWake) base + 0.06f else base
+        return adjusted.coerceIn(0.56f, 0.92f)
+    }
+
+    fun matchesPhraseBoundary(transcript: String, phrases: List<String>): String? {
+        if (transcript.isBlank()) return null
+        val normalized = transcript
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (normalized == "[unk]" || normalized.isEmpty()) return null
+
+        val paddedTranscript = " $normalized "
+        return phrases.firstOrNull { phrase ->
+            paddedTranscript.contains(" $phrase ")
+        }
+    }
+
+    fun evaluateWordResult(
+        rawJson: String?,
+        phrases: List<String>,
+        minWordConf: Float,
+        isFinal: Boolean
+    ): VoskDetectionEvaluation {
+        if (rawJson.isNullOrBlank()) {
+            return VoskDetectionEvaluation(false, "", 0f, "empty")
+        }
+        val obj = runCatching { SimpleJsonReader.parse(rawJson.trim()) }.getOrNull() as? Map<*, *>
+            ?: return VoskDetectionEvaluation(false, "", 0f, "invalid json")
+
+        val textKey = if (isFinal) "text" else "partial"
+        val transcript = obj[textKey]?.toString()?.trim().orEmpty()
+        val matchedPhrase = matchesPhraseBoundary(transcript, phrases)
+            ?: return VoskDetectionEvaluation(false, transcript, 0f, "phrase mismatch")
+
+        val resultKey = if (isFinal) "result" else "partial_result"
+        val tokenEntries = obj[resultKey] as? List<*>
+        if (tokenEntries == null || tokenEntries.isEmpty()) {
+            // If confidence array is unavailable in an older partial result, do not accept partials blindly
+            return if (isFinal) {
+                VoskDetectionEvaluation(true, transcript, 1.0f, null)
+            } else {
+                VoskDetectionEvaluation(false, transcript, 0f, "missing partial confidence")
+            }
+        }
+
+        val wakeWords = matchedPhrase.split(' ').filter { it.isNotBlank() }.toSet()
+        val confidences = tokenEntries.mapNotNull { entry ->
+            val map = entry as? Map<*, *> ?: return@mapNotNull null
+            val word = map["word"]?.toString()?.lowercase(Locale.ROOT)?.trim().orEmpty()
+            val conf = (map["conf"] as? Number)?.toFloat() ?: return@mapNotNull null
+            if (word in wakeWords) conf else null
+        }
+
+        val minConf = confidences.minOrNull() ?: 0f
+        if (confidences.isEmpty() || minConf < minWordConf) {
+            return VoskDetectionEvaluation(
+                matched = false,
+                transcript = transcript,
+                minTokenConfidence = minConf,
+                rejectionReason = "Low Vosk confidence (${String.format(Locale.US, "%.2f", minConf)} < ${String.format(Locale.US, "%.2f", minWordConf)})"
+            )
+        }
+
+        return VoskDetectionEvaluation(
+            matched = true,
+            transcript = transcript,
+            minTokenConfidence = minConf,
+            rejectionReason = null
+        )
+    }
+}
+
+/**
+ * Local offline wake-word detector using AudioRecord + Enhanced Vosk (word confidence,
+ * confusable decoy grammar, multi-frame stability, and optional Boss Voice Match).
  */
 class WakeWordDetector {
 
@@ -51,6 +185,9 @@ class WakeWordDetector {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    private val _lastRejection = MutableStateFlow<String?>(null)
+    val lastRejection: StateFlow<String?> = _lastRejection.asStateFlow()
+
     /**
      * Starts continuous local wake-word listening using the provided Vosk model directory.
      */
@@ -58,13 +195,16 @@ class WakeWordDetector {
         modelDir: File,
         wakeWord: String,
         sensitivity: Float,
+        roomNoiseFloorRms: Float = 0.01f,
         preferredInputDevice: AudioDeviceInfo? = null,
+        candidateVerifier: ((ShortArray) -> VoiceVerificationResult)? = null,
         onWakeWordDetected: () -> Unit
     ) {
         scope.launch {
             lifecycleMutex.withLock {
                 stopLocked()
                 _lastError.value = null
+                _lastRejection.value = null
 
                 val model = try {
                     loadModelLocked(modelDir)
@@ -73,8 +213,8 @@ class WakeWordDetector {
                     return@withLock
                 }
 
-                val phrases = buildWakePhrases(wakeWord)
-                val grammarJson = buildGrammarJson(phrases)
+                val phrases = WakePhraseMatcher.buildWakePhrases(wakeWord)
+                val grammarJson = WakePhraseMatcher.buildGrammarJson(phrases)
                 val clampedSensitivity = sensitivity.coerceIn(0.2f, 1.0f)
 
                 detectionJob = scope.launch {
@@ -83,7 +223,9 @@ class WakeWordDetector {
                         phrases = phrases,
                         grammarJson = grammarJson,
                         sensitivity = clampedSensitivity,
+                        roomNoiseFloorRms = roomNoiseFloorRms,
                         preferredInputDevice = preferredInputDevice,
+                        candidateVerifier = candidateVerifier,
                         onWakeWordDetected = onWakeWordDetected
                     )
                 }
@@ -142,7 +284,9 @@ class WakeWordDetector {
         phrases: List<String>,
         grammarJson: String,
         sensitivity: Float,
+        roomNoiseFloorRms: Float,
         preferredInputDevice: AudioDeviceInfo?,
+        candidateVerifier: ((ShortArray) -> VoiceVerificationResult)?,
         onWakeWordDetected: () -> Unit
     ) {
         val minBuffer = AudioRecord.getMinBufferSize(
@@ -184,40 +328,93 @@ class WakeWordDetector {
                 audioRecord.setPreferredDevice(preferredInputDevice)
             }
 
-            recognizer = Recognizer(model, SAMPLE_RATE_HZ.toFloat(), grammarJson)
+            recognizer = Recognizer(model, SAMPLE_RATE_HZ.toFloat(), grammarJson).apply {
+                setWords(true)
+                setPartialWords(true)
+            }
             audioRecord.startRecording()
             _isListening.value = true
 
             val buffer = ShortArray(FRAME_SAMPLES)
-            // Higher sensitivity lowers the minimum RMS energy gate
-            val rmsThreshold = 0.015f + (1f - sensitivity) * 0.045f
-            val allowPartialMatch = sensitivity >= 0.55f
+            val ringBuffer = ShortArray(RING_BUFFER_SAMPLES)
+            var ringPos = 0
+            var ringFilled = 0
+
+            val rmsThreshold = maxOf(
+                0.016f + (1f - sensitivity) * 0.040f,
+                roomNoiseFloorRms * 1.9f
+            )
+            val isSingleWordWake = phrases.firstOrNull()?.contains(' ') != true
+            val minWordConf = WakePhraseMatcher.requiredConfidence(sensitivity, isSingleWordWake)
+            val allowStablePartial = sensitivity >= 0.60f
+
             var speechEnergyFrames = 0
+            var stablePartialPhrase: String? = null
+            var stablePartialStreak = 0
 
             while (isActive) {
                 val read = audioRecord.read(buffer, 0, buffer.size)
                 if (read <= 0) continue
 
-                val rms = computeNormalizedRms(buffer, read)
+                for (i in 0 until read) {
+                    ringBuffer[ringPos] = buffer[i]
+                    ringPos = (ringPos + 1) % RING_BUFFER_SAMPLES
+                    if (ringFilled < RING_BUFFER_SAMPLES) ringFilled++
+                }
+
+                val rms = VoiceprintMath.computeRms(buffer, 0, read)
                 _rmsLevel.value = (rms * 5f).coerceIn(0f, 1f)
                 if (rms >= rmsThreshold) {
-                    speechEnergyFrames = (speechEnergyFrames + 1).coerceAtMost(20)
+                    speechEnergyFrames = (speechEnergyFrames + 1).coerceAtMost(25)
                 } else if (speechEnergyFrames > 0) {
                     speechEnergyFrames--
                 }
 
                 val isFinal = recognizer.acceptWaveForm(buffer, read)
                 if (isFinal) {
-                    val text = extractField(recognizer.result, "text")
-                    if (matchesWakePhrase(text, phrases) && speechEnergyFrames > 0) {
-                        wakeDetected = true
-                        break
+                    stablePartialPhrase = null
+                    stablePartialStreak = 0
+
+                    val eval = WakePhraseMatcher.evaluateWordResult(
+                        rawJson = recognizer.result,
+                        phrases = phrases,
+                        minWordConf = minWordConf,
+                        isFinal = true
+                    )
+                    if (eval.matched && speechEnergyFrames > 0) {
+                        if (verifyCandidateAudio(ringBuffer, ringPos, ringFilled, roomNoiseFloorRms, rmsThreshold, candidateVerifier)) {
+                            wakeDetected = true
+                            break
+                        }
+                    } else if (eval.rejectionReason != null && eval.transcript.isNotBlank() && eval.transcript != "[unk]") {
+                        _lastRejection.value = eval.rejectionReason
                     }
-                } else if (allowPartialMatch && speechEnergyFrames >= 2) {
-                    val partial = extractField(recognizer.partialResult, "partial")
-                    if (matchesWakePhrase(partial, phrases)) {
-                        wakeDetected = true
-                        break
+                } else if (allowStablePartial && speechEnergyFrames >= 3) {
+                    val eval = WakePhraseMatcher.evaluateWordResult(
+                        rawJson = recognizer.partialResult,
+                        phrases = phrases,
+                        minWordConf = (minWordConf + 0.05f).coerceAtMost(0.93f),
+                        isFinal = false
+                    )
+                    if (eval.matched) {
+                        if (stablePartialPhrase == eval.transcript) {
+                            stablePartialStreak++
+                        } else {
+                            stablePartialPhrase = eval.transcript
+                            stablePartialStreak = 1
+                        }
+                        if (stablePartialStreak >= REQUIRED_PARTIAL_STREAK) {
+                            stablePartialPhrase = null
+                            stablePartialStreak = 0
+                            if (verifyCandidateAudio(ringBuffer, ringPos, ringFilled, roomNoiseFloorRms, rmsThreshold, candidateVerifier)) {
+                                wakeDetected = true
+                                break
+                            }
+                            runCatching { recognizer.reset() }
+                        }
+                    } else {
+                        stablePartialPhrase = null
+                        stablePartialStreak = 0
                     }
                 }
             }
@@ -243,59 +440,53 @@ class WakeWordDetector {
         }
     }
 
-    private fun computeNormalizedRms(samples: ShortArray, count: Int): Float {
-        if (count <= 0) return 0f
-        var sumSq = 0.0
-        for (i in 0 until count) {
-            val norm = samples[i] / 32768.0
-            sumSq += norm * norm
+    private fun verifyCandidateAudio(
+        ringBuffer: ShortArray,
+        ringPos: Int,
+        ringFilled: Int,
+        roomNoiseFloorRms: Float,
+        rmsThreshold: Float,
+        candidateVerifier: ((ShortArray) -> VoiceVerificationResult)?
+    ): Boolean {
+        val rawTail = extractLinearRing(ringBuffer, ringPos, ringFilled)
+        val trimmed = VoiceprintMath.trimSpeechSegment(rawTail, roomNoiseFloorRms)
+        val speechRms = VoiceprintMath.computePeakFrameRms(trimmed)
+        if (speechRms < rmsThreshold * 0.7f) {
+            _lastRejection.value =
+                "Room noise gate blocked misfire (peak ${String.format(Locale.US, "%.3f", speechRms)})"
+            return false
         }
-        return sqrt(sumSq / count).toFloat()
-    }
-
-    private fun buildWakePhrases(rawWakeWord: String): List<String> {
-        val cleaned = rawWakeWord
-            .lowercase(Locale.ROOT)
-            .replace(Regex("[^a-z0-9 ]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-            .ifEmpty { "max" }
-
-        return listOf(
-            cleaned,
-            "hey $cleaned",
-            "ok $cleaned",
-            "hello $cleaned"
-        ).distinct()
-    }
-
-    private fun buildGrammarJson(phrases: List<String>): String {
-        val arr = JSONArray()
-        phrases.forEach { arr.put(it) }
-        arr.put("[unk]")
-        return arr.toString()
-    }
-
-    private fun extractField(jsonText: String?, field: String): String {
-        if (jsonText.isNullOrBlank()) return ""
-        return try {
-            JSONObject(jsonText).optString(field, "").trim()
-        } catch (_: Exception) {
-            ""
+        if (candidateVerifier == null) {
+            _lastRejection.value = "Matched Vosk wake word (peak ${String.format(Locale.US, "%.3f", speechRms)})"
+            return true
         }
+        val speakerAudio = if (trimmed.size >= 11_200) {
+            trimmed
+        } else {
+            VoiceprintMath.extractWindowAroundPeak(rawTail, targetSamples = 14_400)
+        }
+        val verdict = candidateVerifier(speakerAudio)
+        if (!verdict.accepted) {
+            _lastRejection.value = verdict.reason ?: "${verdict.method} mismatch"
+            return false
+        }
+        _lastRejection.value = "Matched wake (${verdict.method} ${String.format(Locale.US, "%.2f", verdict.score)})"
+        return true
     }
 
-    private fun matchesWakePhrase(transcript: String, phrases: List<String>): Boolean {
-        if (transcript.isBlank()) return false
-        val normalized = transcript.lowercase(Locale.ROOT).trim()
-        if (normalized == "[unk]") return false
-        return phrases.any { phrase ->
-            normalized == phrase || normalized.contains(" $phrase") || normalized.startsWith("$phrase ")
+    private fun extractLinearRing(ring: ShortArray, writePos: Int, filled: Int): ShortArray {
+        val out = ShortArray(filled)
+        val start = if (filled < ring.size) 0 else writePos
+        for (i in 0 until filled) {
+            out[i] = ring[(start + i) % ring.size]
         }
+        return out
     }
 
     companion object {
         private const val SAMPLE_RATE_HZ = 16_000
         private const val FRAME_SAMPLES = 1_600 // 100 ms chunks
+        private const val RING_BUFFER_SAMPLES = SAMPLE_RATE_HZ * 2 // 2s rolling capture
+        private const val REQUIRED_PARTIAL_STREAK = 5 // ~500ms stable partial match
     }
 }

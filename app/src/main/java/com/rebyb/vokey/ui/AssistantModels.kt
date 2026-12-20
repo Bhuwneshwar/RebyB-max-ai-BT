@@ -84,11 +84,24 @@ enum class VoicePreference(val label: String) {
 }
 
 /**
+ * Wake-word detection engine backend.
+ */
+enum class WakeWordEngine(val label: String) {
+    ENHANCED_VOSK("Enhanced Vosk + Acoustic Voiceprint (0 MB Extra)"),
+    SHERPA_NEURAL("Sherpa Neural KWS + Boss Voice Match (~15–37 MB)")
+}
+
+/**
  * Persistent user settings for RebyB Vokey.
  */
 data class AssistantSettings(
     val wakeWord: String = "Max",
     val wakeWordSensitivity: Float = 0.65f,
+    val wakeWordEngine: WakeWordEngine = WakeWordEngine.ENHANCED_VOSK,
+    val requireEnrolledVoiceMatch: Boolean = true,
+    val voiceMatchThreshold: Float = 0.45f,
+    val kwsTriggerThreshold: Float = 0.15f,
+    val kwsBoostingScore: Float = 2.2f,
     val aiProvider: AiProviderType = AiProviderType.OPENAI_COMPATIBLE,
     val aiEndpoint: String = AiProviderType.OPENAI_COMPATIBLE.defaultEndpoint,
     val aiApiKey: String = "",

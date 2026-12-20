@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -94,6 +95,7 @@ fun AssistantScreen(
     hasNotificationPermission: Boolean,
     partialTranscript: String,
     speechError: String?,
+    wakeDiagnostic: String? = null,
     rmsLevel: Float,
     onSelectPersona: (String) -> Unit,
     onStartListening: () -> Unit,
@@ -188,10 +190,9 @@ fun AssistantScreen(
             .fillMaxSize()
             .background(VokeyBackground)
             .systemBarsPadding()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // Header with branding and Settings action
+        // Header stays pinned at the top so Settings is always accessible
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -224,6 +225,13 @@ fun AssistantScreen(
         }
 
         Spacer(modifier = Modifier.height(10.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+        ) {
 
         // Connection status pills (Bluetooth & AI)
         Row(
@@ -351,7 +359,20 @@ fun AssistantScreen(
                     overflow = TextOverflow.Ellipsis
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                if (!wakeDiagnostic.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val matched = wakeDiagnostic.startsWith("Matched")
+                    Text(
+                        text = wakeDiagnostic,
+                        color = if (matched) Color(0xFF34D399) else Color(0xFFFBBF24),
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -362,8 +383,9 @@ fun AssistantScreen(
                         enabled = !isActive,
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = VokeyPrimary,
                             contentColor = Color(0xFF04131D),
@@ -376,8 +398,14 @@ fun AssistantScreen(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Start Listening", fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Start Listening",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
 
                     OutlinedButton(
@@ -385,8 +413,9 @@ fun AssistantScreen(
                         enabled = isActive,
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
+                            .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                         border = BorderStroke(
                             1.dp,
                             if (isActive) VokeyDanger.copy(alpha = 0.7f) else VokeyBorder
@@ -401,8 +430,14 @@ fun AssistantScreen(
                             contentDescription = null,
                             modifier = Modifier.size(18.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Stop Listening", fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Stop Listening",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -549,6 +584,7 @@ fun AssistantScreen(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             )
+        }
         }
     }
 }

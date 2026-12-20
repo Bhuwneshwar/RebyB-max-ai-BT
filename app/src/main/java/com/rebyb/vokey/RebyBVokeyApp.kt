@@ -17,6 +17,8 @@ import com.rebyb.vokey.audio.BluetoothAutoStartCoordinator
 import com.rebyb.vokey.conversation.ConversationManager
 import com.rebyb.vokey.settings.SettingsManager
 import com.rebyb.vokey.speech.SherpaTtsModelManager
+import com.rebyb.vokey.wakeword.SherpaWakeModelManager
+import com.rebyb.vokey.wakeword.VoiceEnrollmentManager
 import com.rebyb.vokey.wakeword.WakeWordModelManager
 
 /**
@@ -50,6 +52,12 @@ class RebyBVokeyApp : Application() {
         private set
 
     lateinit var wakeWordModelManager: WakeWordModelManager
+        private set
+
+    lateinit var voiceEnrollmentManager: VoiceEnrollmentManager
+        private set
+
+    lateinit var sherpaWakeModelManager: SherpaWakeModelManager
         private set
 
     lateinit var audioManagerController: AudioManagerController
@@ -94,6 +102,8 @@ class RebyBVokeyApp : Application() {
         personaManager = PersonaManager(this)
         sherpaTtsModelManager = SherpaTtsModelManager(this)
         wakeWordModelManager = WakeWordModelManager(this)
+        voiceEnrollmentManager = VoiceEnrollmentManager(this)
+        sherpaWakeModelManager = SherpaWakeModelManager(this)
         audioManagerController = AudioManagerController(this)
         bluetoothAudioManager = BluetoothAudioManager(this)
         bluetoothAudioManager.setOnDeviceConnectedListener { name, address ->

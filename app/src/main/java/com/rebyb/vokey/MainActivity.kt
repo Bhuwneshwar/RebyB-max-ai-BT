@@ -144,6 +144,10 @@ class MainActivity : ComponentActivity() {
                 }
                 val sherpaDownloadState by app.sherpaTtsModelManager.downloadState.collectAsState()
                 val installedSherpaModels by app.sherpaTtsModelManager.installedModelIds.collectAsState()
+                val wakeEnrollmentProfile by app.voiceEnrollmentManager.profile.collectAsState()
+                val sherpaWakeDownloadState by app.sherpaWakeModelManager.downloadState.collectAsState()
+                val isNeuralKwsReady by app.sherpaWakeModelManager.isKwsReady.collectAsState()
+                val isNeuralSpeakerReady by app.sherpaWakeModelManager.isSpeakerModelReady.collectAsState()
                 val toolGroups by app.toolGroupManager.groups.collectAsState()
                 val notesList by app.notesAndTodoManager.notes.collectAsState()
                 val todosList by app.notesAndTodoManager.todos.collectAsState()
@@ -264,6 +268,7 @@ class MainActivity : ComponentActivity() {
                             hasNotificationPermission = hasNotificationPermission,
                             partialTranscript = serviceState.partialTranscript,
                             speechError = serviceState.errorMessage,
+                            wakeDiagnostic = serviceState.wakeDiagnostic,
                             rmsLevel = serviceState.rmsLevel,
                             onSelectPersona = { personaId ->
                                 app.applyPersonaSelection(personaId)
@@ -346,6 +351,12 @@ class MainActivity : ComponentActivity() {
                             activePersona = activePersona,
                             sherpaDownloadState = sherpaDownloadState,
                             installedSherpaModels = installedSherpaModels,
+                            wakeEnrollmentProfile = wakeEnrollmentProfile,
+                            sherpaWakeDownloadState = sherpaWakeDownloadState,
+                            isNeuralKwsReady = isNeuralKwsReady,
+                            isNeuralSpeakerReady = isNeuralSpeakerReady,
+                            wakeDiagnostic = serviceState.wakeDiagnostic,
+                            hasMicPermission = hasMicPermission,
                             bluetoothStatus = bluetoothStatus,
                             hasBluetoothConnectPermission = hasBtPermission,
                             hasCallingPermissions = hasCallingPermissions,
@@ -525,6 +536,48 @@ class MainActivity : ComponentActivity() {
                             onDeleteWakeModel = {
                                 stopVoiceForegroundService()
                                 app.wakeWordModelManager.deleteModel()
+                            },
+                            onPauseServiceForEnrollment = {
+                                stopVoiceForegroundService()
+                            },
+                            onMeasureEnrollmentRoomNoise = {
+                                val btMic = app.bluetoothAudioManager.preferredBluetoothMicDevice(
+                                    app.settingsManager.settings.value.preferBluetoothAudio
+                                )
+                                app.voiceEnrollmentManager.measureRoomNoiseFloor(preferredInputDevice = btMic)
+                            },
+                            onCaptureEnrollmentSample = { roomNoise, onLiveRms ->
+                                val btMic = app.bluetoothAudioManager.preferredBluetoothMicDevice(
+                                    app.settingsManager.settings.value.preferBluetoothAudio
+                                )
+                                app.voiceEnrollmentManager.captureWakeSample(
+                                    roomNoiseFloorRms = roomNoise,
+                                    preferredInputDevice = btMic,
+                                    onLiveRms = onLiveRms
+                                )
+                            },
+                            onSaveWakeEnrollment = { wakePhrase, roomNoise, samples ->
+                                app.voiceEnrollmentManager.saveEnrollment(wakePhrase, roomNoise, samples)
+                            },
+                            onClearWakeEnrollment = {
+                                app.voiceEnrollmentManager.clearEnrollment()
+                            },
+                            onDownloadSherpaKwsModel = {
+                                app.sherpaWakeModelManager.downloadKwsModel()
+                            },
+                            onDeleteSherpaKwsModel = {
+                                stopVoiceForegroundService()
+                                app.sherpaWakeModelManager.deleteKwsModel()
+                            },
+                            onDownloadSherpaSpeakerModel = {
+                                app.sherpaWakeModelManager.downloadSpeakerModel()
+                            },
+                            onDeleteSherpaSpeakerModel = {
+                                stopVoiceForegroundService()
+                                app.sherpaWakeModelManager.deleteSpeakerModel()
+                            },
+                            onRequestMicPermission = {
+                                permissionLauncher.launch(requiredStartPermissions())
                             },
                             onSelectPersona = { personaId ->
                                 app.applyPersonaSelection(personaId)

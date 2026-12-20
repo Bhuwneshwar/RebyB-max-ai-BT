@@ -75,7 +75,11 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `service/VokeyCallScreeningService.kt` | `CallScreeningService` (`ROLE_CALL_SCREENING`): checks if a Bluetooth headset is connected, silences ringtone (`setSilenceCall`), resolves caller name, and triggers `VoiceAssistantService` announcement. |
 | `service/VokeyEmailNotificationListenerService.kt` | `NotificationListenerService`: captures incoming email notifications (Gmail, Outlook, Yahoo, K-9, etc.) locally for `get_latest_email`. |
 | `wakeword/WakeWordModelManager.kt` | Downloads (`vosk-model-small-en-in-0.4.zip`, ~36 MB) or imports ZIP into `filesDir/models/wakeword` with Zip-Slip protection & validation (`am/final.mdl`, `conf/mfcc.conf`). |
-| `wakeword/WakeWordDetector.kt` | `AudioRecord` + Vosk grammar keyword spotter, RMS metering, sensitivity mapping, deadlock-free stop & mic release. |
+| `wakeword/WakeWordDetector.kt` | `AudioRecord` + Enhanced Vosk spotter: `setWords(true)` confidence gating, confusable negative decoys, multi-frame stability guard, 2s rolling PCM ring buffer, room noise floor & Boss voice verification. |
+| `wakeword/VoiceEnrollmentManager.kt` | `"Hey Google"` style 3-sample wake-word enrollment, ambient noise floor calibration, 16-band acoustic voiceprint (`VoiceprintMath`), and persistent PCM storage. |
+| `wakeword/SherpaWakeModelManager.kt` | On-demand `.tar.bz2` & `.onnx` downloader for Sherpa Neural KWS (~15 MB) and Boss Neural Voice-Match (`nemo_en_speakerverification_speakernet.onnx`, ~22 MB). |
+| `wakeword/SherpaKwsDetector.kt` | `KeywordSpotter` zipformer KWS engine with pure-Kotlin `KwsBpeTokenizer` (`tokens.txt` BPE subword encoding) + Boss voice verification gate. |
+| `wakeword/SherpaSpeakerVerifier.kt` | Neural Speaker Verification (`SpeakerEmbeddingExtractor` + `SpeakerEmbeddingManager`) verifying enrolled Boss voiceprint on wake events. |
 | `speech/SpeechRecognizerManager.kt` | Main-Looper `SpeechRecognizer` wrapper (standard + Android 12+ `createOnDeviceSpeechRecognizer`), live partial transcripts, RMS level, Hinglish error mapping. |
 | `speech/TextToSpeechManager.kt` | `TextToSpeech` wrapper with female `hi-IN` scoring, `MarkdownSpeechFormatter` plain-text conversion, rate/pitch control, `AudioManagerController` focus, `enqueueCompletionMarker`, immediate `stop()` interruption. |
 | `speech/MarkdownSpeechFormatter.kt` | Pure Kotlin converter stripping Markdown formatting (headings, bold/italic, code blocks, links, tables, bullets) into clean plain text before TTS playback. |
@@ -105,7 +109,7 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `speech/HinglishToDevanagariTransliterator.kt` | Pure-Kotlin offline Roman Hinglish/English loanword -> Devanagari transliterator for clearer Hindi TTS. |
 | `settings/SettingsManager.kt` | `StateFlow<AssistantSettings>` persisted in `MODE_PRIVATE` `SharedPreferences` (API keys stored locally only, never hardcoded). |
 | `ui/AssistantModels.kt` | Data models and enums (`AssistantStatus`, `ConversationMode`, `AssistantLanguage`, `AiProviderType`, `VoicePreference`, `BluetoothStatus`, `AssistantSettings`, `ConversationMessage`). |
-| `ui/AssistantScreen.kt` | Dark UI main screen: branding, BT & AI pills, `Notes & Todos` & `Built-in Tools` quick pills, `MicOrbAnimation`, Start/Stop buttons, wake-word model downloader card, permission/error banners, history list. |
+| `ui/AssistantScreen.kt` | Dark UI main screen: branding, BT & AI pills, `Notes & Todos` & `Built-in Tools` & 1-tap `Persona` pills, `MicOrbAnimation`, Start/Stop buttons, wake-word card, and `Conversation History (N)` button opening `ConversationHistoryView`. |
 | `ui/BuiltInToolsScreen.kt` | Live built-in tools inventory screen showing search, category filters, params, readiness/permission status, and Screen-OFF capability. |
 | `ui/NotesTodosScreen.kt` | Interactive dark UI with `Notes` & `Todos` tabs (create, search, filter, edit, toggle, delete) synced live with AI CRUD tools. |
 | `ui/SettingsScreen.kt` | Dark Settings screen: wake word, Vosk model manager, AI provider/key, AI tools toggles & permissions (Location, SMS/CallLog, Camera, Shell), Email Reader (Notification Access + IMAP), voice/TTS, Bluetooth auto-start/stop & device picker, Battery Optimization shortcut. |
@@ -134,7 +138,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 - **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
 - **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
 - **Commands**:
-  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `OpenCodeCatalogTest` 2 + `PersonasAndVoiceTest` 7 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 38/38 passing)
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `OpenCodeCatalogTest` 2 + `PersonasAndVoiceTest` 7 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 + `WakeWordCombinedTest` 5 = 43/43 passing)
   - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
   - `bash ./build.sh release --offline` → builds & verifies release APK
 - **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `app/libs/*.aar` (`build.sh` auto-fetches `sherpa-onnx-2.0.4.aar`), `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.
@@ -142,7 +146,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 ---
 
 ## 7. Current Status & Planned Next Work
-- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Non-Dismissible Active Notification + MCP-Style Intent Tool Groups + Bluetooth Incoming Call Announcer + Built-in `reject_call` & `set_bluetooth` + Particular BT Auto-Start/Stop + Built-in Tools Phases 1–3 + Native OpenCode Preset (`AiProviderType.OPENCODE`, `OpenCodeModelCatalog`, Cloudflare `User-Agent` fix) + AI Personas (`PersonaManager`, Home Pill, Settings CRUD, Screen-OFF `switch_persona`) + Layer 1 Android Sweet Neural TTS tuning + Layer 2 Sherpa-ONNX Offline Neural TTS (`Priyamvada` & `Kokoro-82M`).
+- **Completed**: All 10 initial build phases + AI Config Functions + Contacts/Calling Tools + Immediate Non-Dismissible Active Notification + MCP-Style Intent Tool Groups + Bluetooth Incoming Call Announcer + Built-in `reject_call` & `set_bluetooth` + Particular BT Auto-Start/Stop + Built-in Tools Phases 1–3 + Native OpenCode Preset + AI Personas + Layer 1 Android Sweet Neural TTS + Layer 2 Sherpa-ONNX Offline Neural TTS (`Priyamvada` & `Kokoro-82M`) + Offline Hinglish → Devanagari TTS Transliterator + Button-hosted Conversation History + Combined "Hey Google" Wake-Word System (Enhanced Vosk decoys/confidence + 3x Voice Enrollment & Acoustic Calibration + Optional Sherpa Neural KWS & Speaker Voice-Match).
 - **Pending / Discussed Next Feature** *(not yet implemented)*: Dedicated Tasker Plugin Event (`com.joaomgcd:taskerpluginlibrary`) + Wake-Word (`"Max"`) Broadcast Intent trigger (`ACTION_WAKE_WORD_DETECTED`) — planned earlier and paused pending user confirmation.
 
 ---

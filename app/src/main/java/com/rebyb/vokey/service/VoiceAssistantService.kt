@@ -43,6 +43,11 @@ import com.rebyb.vokey.speech.TtsVoiceOption
 import com.rebyb.vokey.ui.AssistantStatus
 import com.rebyb.vokey.ui.ConversationMode
 import com.rebyb.vokey.ui.MessageRole
+import com.rebyb.vokey.ui.WakeWordEngine
+import com.rebyb.vokey.wakeword.SherpaKwsDetector
+import com.rebyb.vokey.wakeword.SherpaSpeakerVerifier
+import com.rebyb.vokey.wakeword.VoiceVerificationResult
+import com.rebyb.vokey.wakeword.VoiceprintMath
 import com.rebyb.vokey.wakeword.WakeWordDetector
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +72,7 @@ data class VoiceServiceState(
     val partialTranscript: String = "",
     val rmsLevel: Float = 0f,
     val errorMessage: String? = null,
+    val wakeDiagnostic: String? = null,
     val isTtsSpeaking: Boolean = false,
     val availableVoices: List<TtsVoiceOption> = emptyList(),
     val activeVoiceLabel: String = "Initializing TTS..."
@@ -91,6 +97,8 @@ class VoiceAssistantService : Service() {
     private lateinit var speechRecognizerManager: SpeechRecognizerManager
     private lateinit var textToSpeechManager: TextToSpeechManager
     private lateinit var wakeWordDetector: WakeWordDetector
+    private lateinit var sherpaKwsDetector: SherpaKwsDetector
+    private lateinit var sherpaSpeakerVerifier: SherpaSpeakerVerifier
     private lateinit var notificationManager: NotificationManager
     private lateinit var aiClient: AIClient
 
@@ -122,6 +130,8 @@ class VoiceAssistantService : Service() {
         val sherpaEngine = SherpaTtsEngine(this, app.sherpaTtsModelManager, app.audioManagerController)
         textToSpeechManager = TextToSpeechManager(this, app.audioManagerController, sherpaEngine)
         wakeWordDetector = WakeWordDetector()
+        sherpaKwsDetector = SherpaKwsDetector()
+        sherpaSpeakerVerifier = SherpaSpeakerVerifier(app.sherpaWakeModelManager, app.voiceEnrollmentManager)
         aiClient = AIClient(
             memoryManager = app.memoryManager,
             toolExecutor = app.aiToolExecutor,
@@ -196,6 +206,8 @@ class VoiceAssistantService : Service() {
         app.bluetoothAudioManager.restoreNormalAudioRoute()
         releaseWakeLock()
         wakeWordDetector.release()
+        sherpaKwsDetector.release()
+        sherpaSpeakerVerifier.release()
         speechRecognizerManager.destroy()
         textToSpeechManager.destroy()
         serviceScope.cancel()
@@ -255,8 +267,7 @@ class VoiceAssistantService : Service() {
         val settings = app.settingsManager.settings.value
         app.bluetoothAudioManager.activateAssistantAudioRoute(settings.preferBluetoothAudio)
 
-        val modelDir = app.wakeWordModelManager.getReadyModelDir()
-        if (modelDir != null) {
+        if (hasReadyWakeEngine(settings)) {
             isArmed.value = true
             isInActiveConversation.value = false
             startWakeWordStandby()
@@ -298,6 +309,7 @@ class VoiceAssistantService : Service() {
         aiJob?.cancel()
         aiJob = null
         wakeWordDetector.stop()
+        sherpaKwsDetector.stop()
         speechRecognizerManager.cancel()
         textToSpeechManager.stop()
         app.bluetoothAudioManager.restoreNormalAudioRoute()
@@ -315,12 +327,13 @@ class VoiceAssistantService : Service() {
             return
         }
 
-        val restoreWakeStandbyAfterCall = isArmed.value && app.wakeWordModelManager.getReadyModelDir() != null
+        val restoreWakeStandbyAfterCall = isArmed.value && hasReadyWakeEngine(app.settingsManager.settings.value)
         incomingCallPromptActive = true
         consecutiveSilenceTurns = 0
         aiJob?.cancel()
         isThinking.value = false
         wakeWordDetector.stop()
+        sherpaKwsDetector.stop()
         speechRecognizerManager.cancel()
         textToSpeechManager.stop()
 
@@ -508,46 +521,135 @@ class VoiceAssistantService : Service() {
         }
     }
 
+    private fun hasReadyWakeEngine(settings: com.rebyb.vokey.ui.AssistantSettings): Boolean {
+        val voskReady = app.wakeWordModelManager.getReadyModelDir() != null
+        val neuralReady = settings.wakeWordEngine == WakeWordEngine.SHERPA_NEURAL &&
+            app.sherpaWakeModelManager.getReadyKwsFiles() != null
+        return voskReady || neuralReady
+    }
+
+    private fun buildVoiceCandidateVerifier(
+        settings: com.rebyb.vokey.ui.AssistantSettings
+    ): ((ShortArray) -> VoiceVerificationResult)? {
+        if (!settings.requireEnrolledVoiceMatch) return null
+        val enrolledProfile = app.voiceEnrollmentManager.profile.value
+        val hasSpeakerFile = app.sherpaWakeModelManager.getReadySpeakerModelFile() != null &&
+            app.voiceEnrollmentManager.loadEnrolledPcmFiles().isNotEmpty()
+        if (!hasSpeakerFile && enrolledProfile == null) return null
+
+        // Pre-warm neural speaker verifier off the Main Thread
+        if (hasSpeakerFile) {
+            serviceScope.launch(Dispatchers.IO) {
+                sherpaSpeakerVerifier.isReadyAndEnrolled()
+            }
+        }
+
+        return { trimmedPcm ->
+            val neuralVerdict = if (hasSpeakerFile && sherpaSpeakerVerifier.isReadyAndEnrolled()) {
+                sherpaSpeakerVerifier.verifyCandidatePcm(trimmedPcm, settings.voiceMatchThreshold)
+            } else {
+                null
+            }
+            if (neuralVerdict != null) {
+                neuralVerdict
+            } else if (enrolledProfile != null) {
+                val candPrint = VoiceprintMath.extractVoiceprint(trimmedPcm)
+                val sim = VoiceprintMath.similarityScore(enrolledProfile.averageVoiceprint, candPrint)
+                val threshold = (settings.voiceMatchThreshold + 0.12f).coerceIn(0.45f, 0.85f)
+                VoiceVerificationResult(
+                    accepted = sim >= threshold,
+                    score = sim,
+                    method = "Acoustic Voiceprint",
+                    reason = if (sim >= threshold) null else "Voiceprint mismatch (${String.format("%.2f", sim)} < ${String.format("%.2f", threshold)})"
+                )
+            } else {
+                VoiceVerificationResult(true, 1.0f, "None")
+            }
+        }
+    }
+
     private fun startWakeWordStandby() {
-        val modelDir = app.wakeWordModelManager.getReadyModelDir()
-        if (!isArmed.value || modelDir == null || !hasMicPermission()) return
-
         val settings = app.settingsManager.settings.value
-        val useCommRoute = app.bluetoothAudioManager.activateAssistantAudioRoute(settings.preferBluetoothAudio)
-        val btMic = app.bluetoothAudioManager.preferredBluetoothMicDevice(settings.preferBluetoothAudio)
+        if (!isArmed.value || !hasMicPermission() || !hasReadyWakeEngine(settings)) return
 
+        wakeWordDetector.stop()
+        sherpaKwsDetector.stop()
         speechRecognizerManager.cancel()
+
+        val btMic = app.bluetoothAudioManager.preferredBluetoothMicDevice(settings.preferBluetoothAudio)
+        val roomNoiseFloor = app.voiceEnrollmentManager.profile.value?.roomNoiseFloorRms ?: 0.01f
+        val candidateVerifier = buildVoiceCandidateVerifier(settings)
+
         isInActiveConversation.value = false
         consecutiveSilenceTurns = 0
-        wakeWordDetector.start(
-            modelDir = modelDir,
-            wakeWord = settings.wakeWord,
-            sensitivity = settings.wakeWordSensitivity,
-            preferredInputDevice = btMic,
-            onWakeWordDetected = {
-                if (!isArmed.value) return@start
-                ActivationSoundPlayer.playChime()
-                val persona = app.personaManager.activePersona()
-                val greeting = persona.wakeGreeting.ifBlank { "Haan boss, main sun rahi hoon, boliye!" }
-                app.conversationManager.addMessage(MessageRole.ASSISTANT, greeting)
-                val latestSettings = app.settingsManager.settings.value
-                isInActiveConversation.value =
-                    latestSettings.conversationMode == ConversationMode.CONTINUOUS
-                consecutiveSilenceTurns = 0
-                val activeComm = app.bluetoothAudioManager.activateAssistantAudioRoute(
-                    latestSettings.preferBluetoothAudio
-                )
-                textToSpeechManager.speak(
-                    text = greeting,
-                    settings = latestSettings,
-                    useCommunicationRoute = activeComm
-                ) {
-                    if (isArmed.value && isForegroundStarted.value) {
-                        startCommandRecognition()
-                    }
+
+        val onDetected: () -> Unit = onDetected@{
+            if (!isArmed.value) return@onDetected
+            ActivationSoundPlayer.playChime()
+            val persona = app.personaManager.activePersona()
+            val greeting = persona.wakeGreeting.ifBlank { "Haan boss, main sun rahi hoon, boliye!" }
+            app.conversationManager.addMessage(MessageRole.ASSISTANT, greeting)
+            val latestSettings = app.settingsManager.settings.value
+            isInActiveConversation.value =
+                latestSettings.conversationMode == ConversationMode.CONTINUOUS
+            consecutiveSilenceTurns = 0
+            val activeComm = app.bluetoothAudioManager.activateAssistantAudioRoute(
+                latestSettings.preferBluetoothAudio
+            )
+            textToSpeechManager.speak(
+                text = greeting,
+                settings = latestSettings,
+                useCommunicationRoute = activeComm
+            ) {
+                if (isArmed.value && isForegroundStarted.value) {
+                    startCommandRecognition()
                 }
             }
-        )
+        }
+
+        val kwsFiles = if (settings.wakeWordEngine == WakeWordEngine.SHERPA_NEURAL) {
+            app.sherpaWakeModelManager.getReadyKwsFiles()
+        } else {
+            null
+        }
+
+        if (kwsFiles != null) {
+            sherpaKwsDetector.start(
+                modelFiles = kwsFiles,
+                wakeWord = settings.wakeWord,
+                boostingScore = settings.kwsBoostingScore,
+                triggerThreshold = settings.kwsTriggerThreshold,
+                roomNoiseFloorRms = roomNoiseFloor,
+                preferredInputDevice = btMic,
+                candidateVerifier = candidateVerifier,
+                onInitFailed = {
+                    val voskFallbackDir = app.wakeWordModelManager.getReadyModelDir()
+                    if (voskFallbackDir != null && isArmed.value && isForegroundStarted.value) {
+                        wakeWordDetector.start(
+                            modelDir = voskFallbackDir,
+                            wakeWord = settings.wakeWord,
+                            sensitivity = settings.wakeWordSensitivity,
+                            roomNoiseFloorRms = roomNoiseFloor,
+                            preferredInputDevice = btMic,
+                            candidateVerifier = candidateVerifier,
+                            onWakeWordDetected = onDetected
+                        )
+                    }
+                },
+                onWakeWordDetected = onDetected
+            )
+        } else {
+            val voskDir = app.wakeWordModelManager.getReadyModelDir() ?: return
+            wakeWordDetector.start(
+                modelDir = voskDir,
+                wakeWord = settings.wakeWord,
+                sensitivity = settings.wakeWordSensitivity,
+                roomNoiseFloorRms = roomNoiseFloor,
+                preferredInputDevice = btMic,
+                candidateVerifier = candidateVerifier,
+                onWakeWordDetected = onDetected
+            )
+        }
     }
 
     private fun startCommandRecognition() {
@@ -557,6 +659,7 @@ class VoiceAssistantService : Service() {
         aiJob?.cancel()
         isThinking.value = false
         wakeWordDetector.stop()
+        sherpaKwsDetector.stop()
 
         val currentSettings = app.settingsManager.settings.value
         val useCommRoute = app.bluetoothAudioManager.activateAssistantAudioRoute(
@@ -584,7 +687,7 @@ class VoiceAssistantService : Service() {
 
                     VoiceControlAction.SLEEP_TO_STANDBY -> {
                         isInActiveConversation.value = false
-                        val hasWakeModel = app.wakeWordModelManager.getReadyModelDir() != null
+                        val hasWakeModel = hasReadyWakeEngine(app.settingsManager.settings.value)
                         if (isArmed.value && hasWakeModel) {
                             val standbyMsg = "Theek hai boss, standby mode mein ja rahi hoon. Zaroorat ho toh ${currentSettings.wakeWord} boliyega."
                             app.conversationManager.addMessage(MessageRole.ASSISTANT, standbyMsg)
@@ -645,7 +748,7 @@ class VoiceAssistantService : Service() {
                 // Exit active conversation back to wake-word standby (if ready) or stop
                 isInActiveConversation.value = false
                 consecutiveSilenceTurns = 0
-                if (isArmed.value && app.wakeWordModelManager.getReadyModelDir() != null) {
+                if (isArmed.value && hasReadyWakeEngine(app.settingsManager.settings.value)) {
                     mainHandler.postDelayed({
                         if (isArmed.value && isForegroundStarted.value) {
                             startWakeWordStandby()
@@ -684,7 +787,7 @@ class VoiceAssistantService : Service() {
                     }, 280L)
                 } else {
                     isInActiveConversation.value = false
-                    if (isArmed.value && app.wakeWordModelManager.getReadyModelDir() != null) {
+                    if (isArmed.value && hasReadyWakeEngine(app.settingsManager.settings.value)) {
                         startWakeWordStandby()
                     } else {
                         stopAssistantSession()
@@ -795,21 +898,24 @@ class VoiceAssistantService : Service() {
     private fun observeEngineStates() {
         serviceScope.launch {
             combine(
-                isForegroundStarted,
-                isArmed,
-                isInActiveConversation,
-                isThinking,
-                speechRecognizerManager.isListening,
-                wakeWordDetector.isListening,
-                textToSpeechManager.isSpeaking
+                listOf(
+                    isForegroundStarted,
+                    isArmed,
+                    isInActiveConversation,
+                    isThinking,
+                    speechRecognizerManager.isListening,
+                    wakeWordDetector.isListening,
+                    sherpaKwsDetector.isListening,
+                    textToSpeechManager.isSpeaking
+                )
             ) { values ->
                 val fgRunning = values[0]
                 val armed = values[1]
                 val inConversation = values[2]
                 val thinking = values[3]
                 val speechListening = values[4]
-                val wakeListening = values[5]
-                val speaking = values[6]
+                val wakeListening = values[5] || values[6]
+                val speaking = values[7]
                 EngineFlags(fgRunning, armed, inConversation, thinking, speechListening, wakeListening, speaking)
             }.collect { flags ->
                 val status = when {
@@ -843,9 +949,10 @@ class VoiceAssistantService : Service() {
             combine(
                 speechRecognizerManager.isListening,
                 speechRecognizerManager.rmsLevel,
-                wakeWordDetector.rmsLevel
-            ) { speechActive, speechRms, wakeRms ->
-                if (speechActive) speechRms else wakeRms
+                wakeWordDetector.rmsLevel,
+                sherpaKwsDetector.rmsLevel
+            ) { speechActive, speechRms, wakeRms, kwsRms ->
+                if (speechActive) speechRms else maxOf(wakeRms, kwsRms)
             }.collect { rms ->
                 _state.value = _state.value.copy(rmsLevel = rms)
             }
@@ -856,11 +963,27 @@ class VoiceAssistantService : Service() {
                 serviceError,
                 speechRecognizerManager.lastError,
                 wakeWordDetector.lastError,
+                sherpaKwsDetector.lastError,
                 textToSpeechManager.lastError
-            ) { svcErr, speechErr, wakeErr, ttsErr ->
-                svcErr ?: speechErr ?: wakeErr ?: ttsErr
+            ) { errs ->
+                errs.firstOrNull { !it.isNullOrBlank() }
             }.collect { err ->
                 _state.value = _state.value.copy(errorMessage = err)
+            }
+        }
+
+        serviceScope.launch {
+            combine(
+                sherpaKwsDetector.lastRejection,
+                wakeWordDetector.lastRejection
+            ) { sherpaDiag, voskDiag ->
+                if (app.settingsManager.settings.value.wakeWordEngine == WakeWordEngine.SHERPA_NEURAL) {
+                    sherpaDiag ?: voskDiag
+                } else {
+                    voskDiag ?: sherpaDiag
+                }
+            }.collect { diag ->
+                _state.value = _state.value.copy(wakeDiagnostic = diag)
             }
         }
 

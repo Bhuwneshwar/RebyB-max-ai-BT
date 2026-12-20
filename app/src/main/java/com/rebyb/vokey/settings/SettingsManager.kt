@@ -9,6 +9,7 @@ import com.rebyb.vokey.ui.AssistantLanguage
 import com.rebyb.vokey.ui.AssistantSettings
 import com.rebyb.vokey.ui.ConversationMode
 import com.rebyb.vokey.ui.VoicePreference
+import com.rebyb.vokey.ui.WakeWordEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,9 @@ class SettingsManager(context: Context) {
         val sanitized = updated.copy(
             wakeWord = updated.wakeWord.trim().ifEmpty { "Max" },
             wakeWordSensitivity = updated.wakeWordSensitivity.coerceIn(0.2f, 1.0f),
+            voiceMatchThreshold = updated.voiceMatchThreshold.coerceIn(0.25f, 0.85f),
+            kwsTriggerThreshold = updated.kwsTriggerThreshold.coerceIn(0.05f, 0.55f),
+            kwsBoostingScore = updated.kwsBoostingScore.coerceIn(1.0f, 3.5f),
             speechRate = updated.speechRate.coerceIn(0.6f, 1.6f),
             speechPitch = updated.speechPitch.coerceIn(0.7f, 1.4f),
             aiEndpoint = updated.aiEndpoint.trim(),
@@ -106,13 +110,37 @@ class SettingsManager(context: Context) {
         val voice = VoicePreference.entries.firstOrNull { it.name == voiceName }
             ?: VoicePreference.SWEET_NEURAL
 
+        val wakeEngineName = prefs.getString(KEY_WAKE_ENGINE, WakeWordEngine.ENHANCED_VOSK.name)
+        val wakeEngine = WakeWordEngine.entries.firstOrNull { it.name == wakeEngineName }
+            ?: WakeWordEngine.ENHANCED_VOSK
+
         val modeName = prefs.getString(KEY_CONVERSATION_MODE, ConversationMode.CONTINUOUS.name)
         val mode = ConversationMode.entries.firstOrNull { it.name == modeName }
             ?: ConversationMode.CONTINUOUS
 
+        var loadedVoiceMatch = prefs.getFloat(KEY_VOICE_MATCH_THRESHOLD, 0.45f)
+        var loadedKwsTrigger = prefs.getFloat(KEY_KWS_TRIGGER_THRESHOLD, 0.15f)
+        var loadedKwsBoost = prefs.getFloat(KEY_KWS_BOOSTING_SCORE, 2.2f)
+        if (!prefs.getBoolean(KEY_WAKE_TUNING_V2_MIGRATED, false)) {
+            if (loadedVoiceMatch >= 0.58f) loadedVoiceMatch = 0.45f
+            if (loadedKwsTrigger >= 0.22f) loadedKwsTrigger = 0.15f
+            if (loadedKwsBoost < 2.1f) loadedKwsBoost = 2.2f
+            prefs.edit()
+                .putFloat(KEY_VOICE_MATCH_THRESHOLD, loadedVoiceMatch)
+                .putFloat(KEY_KWS_TRIGGER_THRESHOLD, loadedKwsTrigger)
+                .putFloat(KEY_KWS_BOOSTING_SCORE, loadedKwsBoost)
+                .putBoolean(KEY_WAKE_TUNING_V2_MIGRATED, true)
+                .apply()
+        }
+
         return AssistantSettings(
             wakeWord = prefs.getString(KEY_WAKE_WORD, "Max") ?: "Max",
             wakeWordSensitivity = prefs.getFloat(KEY_WAKE_SENSITIVITY, 0.65f),
+            wakeWordEngine = wakeEngine,
+            requireEnrolledVoiceMatch = prefs.getBoolean(KEY_REQUIRE_VOICE_MATCH, true),
+            voiceMatchThreshold = loadedVoiceMatch.coerceIn(0.25f, 0.85f),
+            kwsTriggerThreshold = loadedKwsTrigger.coerceIn(0.05f, 0.55f),
+            kwsBoostingScore = loadedKwsBoost.coerceIn(1.0f, 3.5f),
             aiProvider = provider,
             aiEndpoint = prefs.getString(KEY_AI_ENDPOINT, provider.defaultEndpoint) ?: provider.defaultEndpoint,
             aiApiKey = prefs.getString(KEY_AI_API_KEY, "") ?: "",
@@ -160,6 +188,11 @@ class SettingsManager(context: Context) {
         prefs.edit()
             .putString(KEY_WAKE_WORD, settings.wakeWord)
             .putFloat(KEY_WAKE_SENSITIVITY, settings.wakeWordSensitivity)
+            .putString(KEY_WAKE_ENGINE, settings.wakeWordEngine.name)
+            .putBoolean(KEY_REQUIRE_VOICE_MATCH, settings.requireEnrolledVoiceMatch)
+            .putFloat(KEY_VOICE_MATCH_THRESHOLD, settings.voiceMatchThreshold)
+            .putFloat(KEY_KWS_TRIGGER_THRESHOLD, settings.kwsTriggerThreshold)
+            .putFloat(KEY_KWS_BOOSTING_SCORE, settings.kwsBoostingScore)
             .putString(KEY_AI_PROVIDER, settings.aiProvider.name)
             .putString(KEY_AI_ENDPOINT, settings.aiEndpoint)
             .putString(KEY_AI_API_KEY, settings.aiApiKey)
@@ -207,6 +240,11 @@ class SettingsManager(context: Context) {
         private const val PREFS_NAME = "rebyb_vokey_settings"
         private const val KEY_WAKE_WORD = "wake_word"
         private const val KEY_WAKE_SENSITIVITY = "wake_word_sensitivity"
+        private const val KEY_WAKE_ENGINE = "wake_word_engine"
+        private const val KEY_REQUIRE_VOICE_MATCH = "require_enrolled_voice_match"
+        private const val KEY_VOICE_MATCH_THRESHOLD = "voice_match_threshold"
+        private const val KEY_KWS_TRIGGER_THRESHOLD = "kws_trigger_threshold"
+        private const val KEY_KWS_BOOSTING_SCORE = "kws_boosting_score"
         private const val KEY_AI_PROVIDER = "ai_provider"
         private const val KEY_AI_ENDPOINT = "ai_endpoint"
         private const val KEY_AI_API_KEY = "ai_api_key"
@@ -247,5 +285,6 @@ class SettingsManager(context: Context) {
         private const val KEY_AUTO_START_BT_ADDR = "auto_start_bt_address"
         private const val KEY_AUTO_START_BT_NAME = "auto_start_bt_name"
         private const val KEY_PREFER_OFFLINE_SPEECH = "prefer_offline_speech"
+        private const val KEY_WAKE_TUNING_V2_MIGRATED = "wake_tuning_v2_migrated"
     }
 }
