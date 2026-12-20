@@ -190,13 +190,18 @@ class TextToSpeechManager(
         queueMode: Int = TextToSpeech.QUEUE_FLUSH,
         onDone: (() -> Unit)? = null
     ) {
-        val cleanText = MarkdownSpeechFormatter.toConversationalSpeechText(
+        val plainText = MarkdownSpeechFormatter.toConversationalSpeechText(
             markdown = text,
             addNaturalPauses = true
         )
-        if (cleanText.isEmpty()) {
+        if (plainText.isEmpty()) {
             onDone?.invoke()
             return
+        }
+        val cleanText = if (HinglishToDevanagariTransliterator.shouldTransliterateForTts(settings)) {
+            HinglishToDevanagariTransliterator.transliterate(plainText)
+        } else {
+            plainText
         }
 
         if (settings.voicePreference == VoicePreference.OFFLINE_NEURAL && sherpaEngine != null) {

@@ -145,6 +145,7 @@ class SettingsManager(context: Context) {
             sherpaSpeakerId = prefs.getInt(KEY_SHERPA_SPEAKER_ID, 31),
             speechRate = prefs.getFloat(KEY_SPEECH_RATE, 0.96f),
             speechPitch = prefs.getFloat(KEY_SPEECH_PITCH, 1.12f),
+            autoTransliterateHinglishForTts = prefs.getBoolean(KEY_AUTO_TRANSLITERATE_TTS, true),
             conversationMode = mode,
             preferBluetoothAudio = prefs.getBoolean(KEY_PREFER_BLUETOOTH, true),
             autoStartOnBluetoothConnect = prefs.getBoolean(KEY_AUTO_START_BT_CONNECT, false),
@@ -191,6 +192,7 @@ class SettingsManager(context: Context) {
             .putInt(KEY_SHERPA_SPEAKER_ID, settings.sherpaSpeakerId)
             .putFloat(KEY_SPEECH_RATE, settings.speechRate)
             .putFloat(KEY_SPEECH_PITCH, settings.speechPitch)
+            .putBoolean(KEY_AUTO_TRANSLITERATE_TTS, settings.autoTransliterateHinglishForTts)
             .putString(KEY_CONVERSATION_MODE, settings.conversationMode.name)
             .putBoolean(KEY_PREFER_BLUETOOTH, settings.preferBluetoothAudio)
             .putBoolean(KEY_AUTO_START_BT_CONNECT, settings.autoStartOnBluetoothConnect)
@@ -237,6 +239,7 @@ class SettingsManager(context: Context) {
         private const val KEY_SHERPA_SPEAKER_ID = "sherpa_tts_speaker_id"
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_SPEECH_PITCH = "speech_pitch"
+        private const val KEY_AUTO_TRANSLITERATE_TTS = "auto_transliterate_hinglish_tts"
         private const val KEY_CONVERSATION_MODE = "conversation_mode"
         private const val KEY_PREFER_BLUETOOTH = "prefer_bluetooth_audio"
         private const val KEY_AUTO_START_BT_CONNECT = "auto_start_bt_connect"

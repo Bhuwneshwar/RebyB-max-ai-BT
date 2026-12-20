@@ -102,6 +102,7 @@ Configured in `gradle/libs.versions.toml` and `app/build.gradle.kts`:
 | `ai/PersonaManager.kt` | Persistent AI Personas (4 presets + Custom CRUD, wake greetings, pitch/speed, matcher). |
 | `speech/SherpaTtsModelManager.kt` | On-demand `.tar.bz2` downloader/extractor (Tar-Slip safe) for Piper Priyamvada & Kokoro-82M. |
 | `speech/SherpaTtsEngine.kt` | Offline `OfflineTts` + `piper-phonemize` + 16-bit `AudioTrack` queue with BT routing & fallback. |
+| `speech/HinglishToDevanagariTransliterator.kt` | Pure-Kotlin offline Roman Hinglish/English loanword -> Devanagari transliterator for clearer Hindi TTS. |
 | `settings/SettingsManager.kt` | `StateFlow<AssistantSettings>` persisted in `MODE_PRIVATE` `SharedPreferences` (API keys stored locally only, never hardcoded). |
 | `ui/AssistantModels.kt` | Data models and enums (`AssistantStatus`, `ConversationMode`, `AssistantLanguage`, `AiProviderType`, `VoicePreference`, `BluetoothStatus`, `AssistantSettings`, `ConversationMessage`). |
 | `ui/AssistantScreen.kt` | Dark UI main screen: branding, BT & AI pills, `Notes & Todos` & `Built-in Tools` quick pills, `MicOrbAnimation`, Start/Stop buttons, wake-word model downloader card, permission/error banners, history list. |
@@ -133,7 +134,7 @@ Declared in `app/src/main/AndroidManifest.xml`:
 - **Build Environment**: Termux on `aarch64` Android + Ubuntu `proot-distro` container (`ubuntu`) with OpenJDK `21.0.13.1`, Android SDK (`platforms;android-36`, `build-tools;36.0.0`), and global `/root/.gradle/gradle.properties` overriding `aapt2` to Termux's arm64 binary + `/root/.gradle/init.d/antigem-arm64.gradle` filtering native libs to `arm64-v8a`.
 - **Note on `adev`**: `/data/user/0/ai.antigem/files/usr/bin/adev` has a hardcoded `/data/data/com.termux` shebang, so `build.sh` invokes `proot-distro login ubuntu --shared-tmp` directly.
 - **Commands**:
-  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `OpenCodeCatalogTest` 2 + `PersonasAndVoiceTest` 5 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 36/36 passing)
+  - `bash ./build.sh test --offline` → runs `testDebugUnitTest` (`AIClientTest` 4 + `BluetoothAutoStartTest` 3 + `ContactsHelperTest` 3 + `OpenCodeCatalogTest` 2 + `PersonasAndVoiceTest` 7 + `Phase1BuiltInToolsTest` 4 + `Phase2ToolsTest` 2 + `Phase3EmailAndCameraTest` 3 + `ToolGroupManagerTest` 6 + `VoiceCommandClassifierTest` 4 = 38/38 passing)
   - `bash ./build.sh --offline` → runs `assembleDebug`, verifies with `apksigner`, and exports `RebyB-Vokey.apk`
   - `bash ./build.sh release --offline` → builds & verifies release APK
 - **Git Hygiene (`.gitignore`)**: Ignores `.gradle/`, `.kotlin/`, `build/`, `app/build/`, `app/libs/*.aar` (`build.sh` auto-fetches `sherpa-onnx-2.0.4.aar`), `local.properties`, `*.jks`, `*.keystore`, while explicitly tracking `!RebyB-Vokey.apk`.

@@ -4,9 +4,13 @@ import android.speech.tts.Voice
 import com.rebyb.vokey.ai.PersonaPresets
 import com.rebyb.vokey.ai.PersonaProfile
 import com.rebyb.vokey.ai.PersonaStoreCodec
+import com.rebyb.vokey.speech.HinglishToDevanagariTransliterator
 import com.rebyb.vokey.speech.MarkdownSpeechFormatter
 import com.rebyb.vokey.speech.SherpaTtsCatalog
 import com.rebyb.vokey.speech.TtsVoiceRanker
+import com.rebyb.vokey.ui.AssistantLanguage
+import com.rebyb.vokey.ui.AssistantSettings
+import com.rebyb.vokey.ui.VoicePreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -152,5 +156,80 @@ class PersonasAndVoiceTest {
         assertTrue(SherpaTtsCatalog.isSafeArchiveEntryPath(root, "vits-piper-hi_IN/tokens.txt"))
         assertFalse(SherpaTtsCatalog.isSafeArchiveEntryPath(root, "../../evil.so"))
         assertFalse(SherpaTtsCatalog.isSafeArchiveEntryPath(root, "/etc/passwd"))
+    }
+
+    @Test
+    fun `hinglish transliterator matches exact conversational example and preserves urls`() {
+        val exact = HinglishToDevanagariTransliterator.transliterate(
+            "han ji boss main sun rahi hun boliye na."
+        )
+        assertEquals("हां जी बॉस मैं सुन रही हूं बोलिये न.", exact)
+
+        val polite = HinglishToDevanagariTransliterator.transliterate(
+            "Haan ji Boss! Aap kaise hain? Bluetooth on kar diya hai."
+        )
+        assertEquals("हां जी बॉस! आप कैसे हैं? ब्लूटूथ ऑन कर दिया है.", polite)
+
+        val urlPreserved = HinglishToDevanagariTransliterator.transliterate(
+            "Rahul ko https://example.com/test bhej do"
+        )
+        assertTrue(urlPreserved.contains("https://example.com/test"))
+        assertTrue(urlPreserved.contains("राहुल"))
+        assertTrue(urlPreserved.contains("भेज दो"))
+
+        // Pure rule-based fallback (out-of-lexicon words)
+        assertEquals("मौसम", HinglishToDevanagariTransliterator.transliterate("mausam"))
+        assertEquals("प्रिया", HinglishToDevanagariTransliterator.transliterate("priya"))
+    }
+
+    @Test
+    fun `hinglish transliterator gating respects language toggle and kokoro speakers`() {
+        assertTrue(
+            HinglishToDevanagariTransliterator.shouldTransliterateForTts(
+                AssistantSettings(
+                    language = AssistantLanguage.HINGLISH,
+                    voicePreference = VoicePreference.SWEET_NEURAL,
+                    autoTransliterateHinglishForTts = true
+                )
+            )
+        )
+        assertFalse(
+            HinglishToDevanagariTransliterator.shouldTransliterateForTts(
+                AssistantSettings(
+                    language = AssistantLanguage.HINGLISH,
+                    autoTransliterateHinglishForTts = false
+                )
+            )
+        )
+        assertFalse(
+            HinglishToDevanagariTransliterator.shouldTransliterateForTts(
+                AssistantSettings(
+                    language = AssistantLanguage.ENGLISH,
+                    autoTransliterateHinglishForTts = true
+                )
+            )
+        )
+        assertFalse(
+            HinglishToDevanagariTransliterator.shouldTransliterateForTts(
+                AssistantSettings(
+                    language = AssistantLanguage.HINGLISH,
+                    voicePreference = VoicePreference.OFFLINE_NEURAL,
+                    sherpaModelId = SherpaTtsCatalog.MODEL_KOKORO_INT8,
+                    sherpaSpeakerId = 3, // af_heart English speaker
+                    autoTransliterateHinglishForTts = true
+                )
+            )
+        )
+        assertTrue(
+            HinglishToDevanagariTransliterator.shouldTransliterateForTts(
+                AssistantSettings(
+                    language = AssistantLanguage.HINGLISH,
+                    voicePreference = VoicePreference.OFFLINE_NEURAL,
+                    sherpaModelId = SherpaTtsCatalog.MODEL_KOKORO_INT8,
+                    sherpaSpeakerId = 31, // hf_alpha Hindi speaker
+                    autoTransliterateHinglishForTts = true
+                )
+            )
+        )
     }
 }

@@ -1,5 +1,6 @@
 package com.rebyb.vokey.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -110,6 +112,20 @@ fun AssistantScreen(
 ) {
     val isActive = status != AssistantStatus.SLEEPING
     var showPersonaPicker by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = showHistory) {
+        showHistory = false
+    }
+
+    if (showHistory) {
+        ConversationHistoryView(
+            messages = messages,
+            onClearHistory = onClearHistory,
+            onClose = { showHistory = false }
+        )
+        return
+    }
 
     if (showPersonaPicker) {
         AlertDialog(
@@ -172,6 +188,7 @@ fun AssistantScreen(
             .fillMaxSize()
             .background(VokeyBackground)
             .systemBarsPadding()
+            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         // Header with branding and Settings action
@@ -197,23 +214,12 @@ fun AssistantScreen(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (messages.isNotEmpty()) {
-                    IconButton(onClick = onClearHistory) {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = "Clear conversation history",
-                            tint = VokeyTextSecondary
-                        )
-                    }
-                }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "Open Settings",
-                        tint = VokeyPrimary
-                    )
-                }
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Rounded.Settings,
+                    contentDescription = "Open Settings",
+                    tint = VokeyPrimary
+                )
             }
         }
 
@@ -523,14 +529,86 @@ fun AssistantScreen(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        Text(
-            text = "Conversation History",
-            color = VokeyTextPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold
-        )
+        Spacer(modifier = Modifier.height(6.dp))
 
-        Spacer(modifier = Modifier.height(8.dp))
+        // Conversation History button (shifted off main front view)
+        OutlinedButton(
+            onClick = { showHistory = true },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, VokeyBorder),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = VokeySurface,
+                contentColor = VokeyTextPrimary
+            )
+        ) {
+            Text(
+                text = "Conversation History (${messages.size})",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConversationHistoryView(
+    messages: List<ConversationMessage>,
+    onClearHistory: () -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(VokeyBackground)
+            .systemBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = VokeyTextPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Column {
+                    Text(
+                        text = "Conversation History",
+                        color = VokeyTextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${messages.size} messages saved locally",
+                        color = VokeyTextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            if (messages.isNotEmpty()) {
+                IconButton(onClick = onClearHistory) {
+                    Icon(
+                        imageVector = Icons.Rounded.Delete,
+                        contentDescription = "Clear conversation history",
+                        tint = VokeyDanger
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
 
         if (messages.isEmpty()) {
             Card(
@@ -556,7 +634,7 @@ fun AssistantScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Abhi koi conversation nahi hai. Settings mein AI provider configure karein aur Start Listening tap karein.",
+                            text = "Abhi koi conversation nahi hai. Start Listening dabakar baat karein.",
                             color = VokeyTextSecondary,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center
@@ -570,7 +648,7 @@ fun AssistantScreen(
                     .fillMaxWidth()
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 8.dp)
+                contentPadding = PaddingValues(bottom = 12.dp)
             ) {
                 items(messages, key = { it.id }) { message ->
                     ConversationBubble(message = message)

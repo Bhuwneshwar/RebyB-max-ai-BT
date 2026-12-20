@@ -66,6 +66,7 @@ import com.rebyb.vokey.ai.MemoryEntry
 import com.rebyb.vokey.ai.PersonaProfile
 import com.rebyb.vokey.ai.RemoteModelOption
 import com.rebyb.vokey.audio.BondedBluetoothDevice
+import com.rebyb.vokey.speech.HinglishToDevanagariTransliterator
 import com.rebyb.vokey.speech.SherpaDownloadState
 import com.rebyb.vokey.speech.SherpaModelArchitecture
 import com.rebyb.vokey.speech.SherpaTtsCatalog
@@ -169,6 +170,7 @@ fun SettingsScreen(
     var editPersonaPrompt by remember { mutableStateOf("") }
     var editPersonaPitch by remember { mutableStateOf(1.10f) }
     var editPersonaRate by remember { mutableStateOf(0.96f) }
+    var translitSampleInput by remember { mutableStateOf("han ji boss main sun rahi hun boliye na.") }
 
     editingPersona?.let { target ->
         AlertDialog(
@@ -796,6 +798,36 @@ fun SettingsScreen(
                     colors = vokeyTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsToggleRow(
+                    title = "Offline Hinglish → Hindi Script (TTS)",
+                    subtitle = "Bolne se pehle Hinglish text (e.g. 'han ji boss...') ko offline Devanagari ('हां जी बॉस...') mein badalta hai.",
+                    checked = settings.autoTransliterateHinglishForTts,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(autoTransliterateHinglishForTts = checked) }
+                    }
+                )
+                if (settings.autoTransliterateHinglishForTts) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = translitSampleInput,
+                        onValueChange = { translitSampleInput = it },
+                        label = { Text("Offline Translator Preview (Hinglish Input)") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val translitPreview = remember(translitSampleInput) {
+                        HinglishToDevanagariTransliterator.transliterate(translitSampleInput)
+                    }
+                    Text(
+                        text = "Devanagari Output: $translitPreview",
+                        color = Color(0xFF34D399),
+                        fontSize = 12.sp
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onTestAiConnection,
@@ -1527,8 +1559,10 @@ fun SettingsScreen(
                                         }
                                     }
                                 }
-                                if (isDownloadingThis) {
-                                    val pct = (sherpaDownloadState as SherpaDownloadState.Downloading).progressPercent
+                                if (sherpaDownloadState is SherpaDownloadState.Downloading &&
+                                    sherpaDownloadState.modelId == spec.id
+                                ) {
+                                    val pct = sherpaDownloadState.progressPercent
                                     LinearProgressIndicator(
                                         progress = { (pct / 100f).coerceIn(0f, 1f) },
                                         color = VokeySecondary,
@@ -1625,6 +1659,36 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsToggleRow(
+                    title = "Offline Hinglish → Hindi Script (TTS)",
+                    subtitle = "Bolne se pehle Hinglish text (e.g. 'han ji boss...') ko offline Devanagari ('हां जी बॉस...') mein badalta hai.",
+                    checked = settings.autoTransliterateHinglishForTts,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(autoTransliterateHinglishForTts = checked) }
+                    }
+                )
+                if (settings.autoTransliterateHinglishForTts) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = translitSampleInput,
+                        onValueChange = { translitSampleInput = it },
+                        label = { Text("Offline Translator Preview (Hinglish Input)") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val translitPreview = remember(translitSampleInput) {
+                        HinglishToDevanagariTransliterator.transliterate(translitSampleInput)
+                    }
+                    Text(
+                        text = "Devanagari Output: $translitPreview",
+                        color = Color(0xFF34D399),
+                        fontSize = 12.sp
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1920,6 +1984,36 @@ fun SettingsScreen(
                     color = VokeyTextSecondary,
                     fontSize = 12.sp
                 )
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsToggleRow(
+                    title = "Offline Hinglish → Hindi Script (TTS)",
+                    subtitle = "Bolne se pehle Hinglish text (e.g. 'han ji boss...') ko offline Devanagari ('हां जी बॉस...') mein badalta hai.",
+                    checked = settings.autoTransliterateHinglishForTts,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(autoTransliterateHinglishForTts = checked) }
+                    }
+                )
+                if (settings.autoTransliterateHinglishForTts) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = translitSampleInput,
+                        onValueChange = { translitSampleInput = it },
+                        label = { Text("Offline Translator Preview (Hinglish Input)") },
+                        singleLine = true,
+                        colors = vokeyTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val translitPreview = remember(translitSampleInput) {
+                        HinglishToDevanagariTransliterator.transliterate(translitSampleInput)
+                    }
+                    Text(
+                        text = "Devanagari Output: $translitPreview",
+                        color = Color(0xFF34D399),
+                        fontSize = 12.sp
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = {

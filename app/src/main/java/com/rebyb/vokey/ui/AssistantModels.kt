@@ -121,6 +121,7 @@ data class AssistantSettings(
     val sherpaSpeakerId: Int = 31,
     val speechRate: Float = 0.96f,
     val speechPitch: Float = 1.12f,
+    val autoTransliterateHinglishForTts: Boolean = true,
     val conversationMode: ConversationMode = ConversationMode.CONTINUOUS,
     val preferBluetoothAudio: Boolean = true,
     val autoStartOnBluetoothConnect: Boolean = false,
